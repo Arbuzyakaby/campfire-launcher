@@ -1,0 +1,591 @@
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Check,
+  Clock,
+  Compass,
+  Download,
+  Flame,
+  Loader2,
+  Package,
+  Play,
+  Plus,
+  Sparkles,
+  Square,
+  Trash2,
+} from "lucide-react";
+import { api } from "../api";
+import campfireHeroImg from "../assets/campfire-hero.jpg";
+import type { GameStatusEvent, ModrinthHit, Profile } from "../types";
+
+interface Props {
+  profiles: Profile[];
+  selectedProfileId: string | null;
+  onSelectProfile: (id: string) => void;
+  gameStatus: GameStatusEvent;
+  onCreateClick: () => void;
+  onQuickCreate: (loader: "fabric" | "vanilla") => Promise<void>;
+  onLaunch: (profile: Profile) => void;
+  onStop: () => void;
+  onOpenMods: (profile: Profile) => void;
+  onDelete: (profile: Profile) => void;
+  onToast: (type: "success" | "error" | "info", text: string) => void;
+}
+
+function formatDownloads(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(0)}K`;
+  return String(n);
+}
+
+function formatLastPlayed(iso: string | null): string {
+  if (!iso) return "Ещё не запускалась";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "Недавно";
+  return d.toLocaleDateString("ru-RU", {
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function CampfireDiorama({ accent = "#f97316" }: { accent?: string }) {
+  return (
+    <div
+      className="diorama-bg"
+      aria-hidden="true"
+      style={{ "--diorama-accent": accent } as React.CSSProperties}
+    >
+      <img src={campfireHeroImg} alt="" className="diorama-img" />
+      <div className="diorama-scrim" />
+      <div className="diorama-tint" />
+      <span className="ember e1" />
+      <span className="ember e2" />
+      <span className="ember e3" />
+      <span className="ember e4" />
+      <span className="ember e5" />
+    </div>
+  );
+}
+
+const TRENDING_CACHE_TTL_MS = 5 * 60 * 1000;
+const trendingCache = new Map<string, { ts: number; hits: ModrinthHit[] }>();
+
+export const ProfilesView = memo(function ProfilesView({
+  profiles,
+  selectedProfileId,
+  onSelectProfile,
+  gameStatus,
+  onCreateClick,
+  onQuickCreate,
+  onLaunch,
+  onStop,
+  onOpenMods,
+  onDelete,
+  onToast,
+}: Props) {
+  const [quickCreating, setQuickCreating] = useState<"fabric" | "vanilla" | null>(
+    null
+  );
+  const [modCount, setModCount] = useState<number>(0);
+  const [installedProjectIds, setInstalledProjectIds] = useState<Set<string>>(
+    new Set()
+  );
+  const [trendingMods, setTrendingMods] = useState<ModrinthHit[]>([]);
+  const [loadingTrending, setLoadingTrending] = useState(false);
+  const [installingId, setInstallingId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const confirmTimerRef = useRef<number | null>(null);
+  const modsSeqRef = useRef(0);
+
+  const isBusy = gameStatus.status !== "idle";
+
+  const sortedProfiles = useMemo(
+    () =>
+      [...profiles].sort((a, b) =>
+        (b.lastPlayed ?? b.createdAt).localeCompare(a.lastPlayed ?? a.createdAt)
+      ),
+    [profiles]
+  );
+
+  const activeProfile = useMemo(
+    () =>
+      profiles.find((p) => p.id === selectedProfileId) ??
+      sortedProfiles[0] ??
+      null,
+    [profiles, selectedProfileId, sortedProfiles]
+  );
+
+  const activeProfileId = activeProfile?.id ?? null;
+
+  useEffect(() => {
+    setConfirmDeleteId(null);
+    return () => {
+      if (confirmTimerRef.current !== null) {
+        window.clearTimeout(confirmTimerRef.current);
+      }
+    };
+  }, [activeProfileId]);
+
+  const refreshProfileMods = useCallback(async (profileId: string | null) => {
+    if (!profileId) {
+      setModCount(0);
+      setInstalledProjectIds(new Set());
+      return;
+    }
+    const seq = ++modsSeqRef.current;
+    try {
+      const mods = await api.getInstalledMods(profileId);
+      if (seq !== modsSeqRef.current) return;
+      setModCount(mods.filter((m) => m.enabled).length);
+      setInstalledProjectIds(
+        new Set(mods.map((m) => m.projectId).filter(Boolean) as string[])
+      );
+    } catch {
+      if (seq === modsSeqRef.current) {
+        setModCount(0);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshProfileMods(activeProfileId);
+  }, [activeProfileId, refreshProfileMods]);
+
+  const isModdable =
+    activeProfile?.loader === "fabric" || activeProfile?.loader === "neoforge";
+
+  useEffect(() => {
+    if (!activeProfile || !isModdable) {
+      setTrendingMods([]);
+      return;
+    }
+    const cacheKey = `${activeProfile.mcVersion}:${activeProfile.loader}`;
+    const cached = trendingCache.get(cacheKey);
+    if (cached && Date.now() - cached.ts < TRENDING_CACHE_TTL_MS) {
+      setTrendingMods(cached.hits);
+      setLoadingTrending(false);
+      return;
+    }
+    let active = true;
+    setLoadingTrending(true);
+    api
+      .searchModrinth({
+        query: "",
+        mcVersion: activeProfile.mcVersion,
+        loader: activeProfile.loader,
+        sort: "downloads",
+        offset: 0,
+        limit: 4,
+      })
+      .then((res) => {
+        if (active) {
+          trendingCache.set(cacheKey, { ts: Date.now(), hits: res.hits });
+          setTrendingMods(res.hits);
+        }
+      })
+      .catch(() => {
+        if (active) setTrendingMods([]);
+      })
+      .finally(() => {
+        if (active) setLoadingTrending(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeProfile?.id, activeProfile?.mcVersion, activeProfile?.loader, isModdable]);
+
+  async function handleQuickStart(loader: "fabric" | "vanilla") {
+    setQuickCreating(loader);
+    try {
+      await onQuickCreate(loader);
+    } finally {
+      setQuickCreating(null);
+    }
+  }
+
+  async function handleQuickInstallMod(hit: ModrinthHit) {
+    if (!activeProfile) return;
+    setInstallingId(hit.projectId);
+    try {
+      const res = await api.installModrinthMod(activeProfile.id, hit.projectId);
+      if (res.installed.length > 1) {
+        onToast(
+          "success",
+          `Установлено: ${res.installed.join(", ")} (с зависимостями)`
+        );
+      } else if (res.installed.length === 1) {
+        onToast("success", `Мод «${res.installed[0]}» установлен`);
+      }
+      await refreshProfileMods(activeProfile.id);
+    } catch (e) {
+      onToast("error", String(e));
+    } finally {
+      setInstallingId(null);
+    }
+  }
+
+  /* ========================================================================
+     EMPTY STATE — Zero Duplicate Buttons
+     ======================================================================== */
+  if (!activeProfile) {
+    return (
+      <div className="view-enter home-stack">
+        <div className="hero-stage is-welcome">
+          <CampfireDiorama accent="#f97316" />
+          <div className="hero-stage-content hero-left-col">
+            <div className="hero-kicker">
+              <Flame size={13} />
+              ДОБРО ПОЖАЛОВАТЬ В CAMPFIRE
+            </div>
+            <h1 className="hero-stage-title">Разожги свой мир Minecraft</h1>
+            <p className="hero-stage-desc">
+              Создай сборку за один клик — лаунчер сам скачает последнюю версию
+              Minecraft, настроит Fabric и откроет каталог модов Modrinth.
+            </p>
+            <div className="hero-stage-actions">
+              <button
+                className="btn btn-primary btn-lg"
+                disabled={quickCreating !== null}
+                onClick={() => handleQuickStart("fabric")}
+              >
+                {quickCreating === "fabric" ? (
+                  <Loader2 size={17} className="spin" />
+                ) : (
+                  <Sparkles size={17} />
+                )}
+                Быстрый старт с Fabric
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <div className="section-head">
+            <h2 className="section-title">Другие варианты</h2>
+            <span className="section-meta">Выбор конфигурации</span>
+          </div>
+
+          <div className="presets-grid presets-two">
+            <button
+              type="button"
+              className="preset-card"
+              disabled={quickCreating !== null}
+              onClick={() => handleQuickStart("vanilla")}
+            >
+              <div className="preset-icon vanilla">
+                {quickCreating === "vanilla" ? (
+                  <Loader2 size={22} className="spin" />
+                ) : (
+                  <Compass size={22} />
+                )}
+              </div>
+              <div className="preset-title">Vanilla — чистый Minecraft</div>
+              <div className="preset-desc">
+                Последний официальный релиз Mojang без модов и лишних загрузчиков.
+              </div>
+              <span className="preset-cta">Создать автоматически →</span>
+            </button>
+
+            <button
+              type="button"
+              className="preset-card"
+              disabled={quickCreating !== null}
+              onClick={onCreateClick}
+            >
+              <div className="preset-icon custom">
+                <Plus size={22} />
+              </div>
+              <div className="preset-title">Конструктор сборки</div>
+              <div className="preset-desc">
+                Выбери любую конкретную версию, снапшот, загрузчик и цвет эмблемы.
+              </div>
+              <span className="preset-cta">Настроить вручную →</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  /* ========================================================================
+     ACTIVE STATE — Scenic Hero + Library Switcher + Trending Mods
+     ======================================================================== */
+  const isActivePreparing =
+    gameStatus.status === "preparing" &&
+    gameStatus.profileId === activeProfile.id;
+  const isActiveRunning =
+    gameStatus.status === "running" &&
+    gameStatus.profileId === activeProfile.id;
+
+  return (
+    <div className="view-enter home-stack">
+      <div className="hero-stage">
+        <CampfireDiorama accent={activeProfile.iconColor || "#f97316"} />
+        <div className="hero-stage-content hero-left-col">
+          <div className="hero-badges">
+            <span className="hero-pill">Minecraft {activeProfile.mcVersion}</span>
+            <span className="hero-pill is-accent">
+              {activeProfile.loader === "fabric"
+                ? `Fabric ${activeProfile.loaderVersion ?? ""}`.trim()
+                : activeProfile.loader === "neoforge"
+                ? `NeoForge ${activeProfile.loaderVersion ?? ""}`.trim()
+                : "Vanilla"}
+            </span>
+            {isModdable && (
+              <span className="hero-pill">
+                <Package size={12} /> {modCount} модов
+              </span>
+            )}
+          </div>
+
+          <div className="hero-identity">
+            <div
+              className="hero-emblem-lg"
+              style={{ background: activeProfile.iconColor || "#f97316" }}
+            >
+              {activeProfile.name.slice(0, 1).toUpperCase()}
+            </div>
+            <div>
+              <h1 className="hero-stage-title">{activeProfile.name}</h1>
+              <div className="hero-last-played">
+                <Clock size={13} />
+                {formatLastPlayed(activeProfile.lastPlayed)}
+              </div>
+            </div>
+          </div>
+
+          <div className="hero-stage-actions">
+            {isActiveRunning ? (
+              <button className="btn btn-danger btn-lg" onClick={onStop}>
+                <Square size={16} />
+                Остановить
+              </button>
+            ) : isActivePreparing ? (
+              <button className="btn btn-glass btn-lg" disabled>
+                <Loader2 size={17} className="spin" />
+                Подготовка...
+              </button>
+            ) : (
+              <button
+                className="btn btn-primary btn-lg hero-play-btn"
+                disabled={isBusy}
+                onClick={() => onLaunch(activeProfile)}
+              >
+                <Play size={18} fill="currentColor" />
+                Играть
+              </button>
+            )}
+
+            {isModdable && (
+              <button
+                className="btn btn-glass"
+                onClick={() => onOpenMods(activeProfile)}
+              >
+                <Package size={16} />
+                Моды
+              </button>
+            )}
+
+            <button
+              className={`btn ${
+                confirmDeleteId === activeProfile.id
+                  ? "btn-danger"
+                  : "btn-glass btn-icon"
+              }`}
+              title={
+                confirmDeleteId === activeProfile.id
+                  ? "Нажми ещё раз для удаления"
+                  : "Удалить сборку"
+              }
+              disabled={isActiveRunning || isActivePreparing}
+              onClick={() => {
+                if (confirmDeleteId === activeProfile.id) {
+                  setConfirmDeleteId(null);
+                  onDelete(activeProfile);
+                } else {
+                  setConfirmDeleteId(activeProfile.id);
+                  if (confirmTimerRef.current !== null) {
+                    window.clearTimeout(confirmTimerRef.current);
+                  }
+                  confirmTimerRef.current = window.setTimeout(() => {
+                    setConfirmDeleteId(null);
+                  }, 3000);
+                }
+              }}
+            >
+              <Trash2 size={16} />
+              {confirmDeleteId === activeProfile.id && "Удалить?"}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Show library switcher only when there are 2+ profiles (avoids duplicating a single profile!) */}
+      {profiles.length > 1 && (
+        <div>
+          <div className="section-head">
+            <h2 className="section-title">Твои сборки</h2>
+            <span className="section-meta">{profiles.length} шт.</span>
+          </div>
+
+          <div className="library-grid">
+            {sortedProfiles.map((profile) => {
+              const isSelected = profile.id === activeProfile.id;
+              const isRunning =
+                gameStatus.status === "running" &&
+                gameStatus.profileId === profile.id;
+
+              return (
+                <div
+                  key={profile.id}
+                  role="button"
+                  tabIndex={0}
+                  className={`lib-card ${isSelected ? "is-selected" : ""} ${
+                    isRunning ? "is-running" : ""
+                  }`}
+                  style={
+                    {
+                      "--card-accent": profile.iconColor || "#f97316",
+                    } as React.CSSProperties
+                  }
+                  onClick={() => onSelectProfile(profile.id)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      onSelectProfile(profile.id);
+                    }
+                  }}
+                >
+                  <div className="lib-card-banner" />
+                  <div className="lib-card-body">
+                    <div
+                      className="lib-card-emblem"
+                      style={{ background: profile.iconColor || "#f97316" }}
+                    >
+                      {profile.name.slice(0, 1).toUpperCase()}
+                    </div>
+                    <div className="lib-card-info">
+                      <div className="lib-card-name" title={profile.name}>
+                        {profile.name}
+                      </div>
+                      <div className="pill-row">
+                        <span className="pill">{profile.mcVersion}</span>
+                        <span className={`pill ${profile.loader}`}>
+                          {profile.loader === "fabric"
+                            ? "Fabric"
+                            : profile.loader === "neoforge"
+                            ? "NeoForge"
+                            : "Vanilla"}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {isModdable && (
+        <div>
+          <div className="section-head">
+            <h2 className="section-title">
+              Популярные моды для {activeProfile.mcVersion}
+            </h2>
+            <button
+              className="btn btn-ghost"
+              style={{ fontSize: 12.5 }}
+              onClick={() => onOpenMods(activeProfile)}
+            >
+              Весь каталог →
+            </button>
+          </div>
+
+          {loadingTrending ? (
+            <div
+              className="row-inline"
+              style={{
+                padding: "18px 4px",
+                color: "var(--text-muted)",
+                fontSize: 13,
+              }}
+            >
+              <Loader2 size={15} className="spin" /> Подбираем популярные моды...
+            </div>
+          ) : trendingMods.length === 0 ? (
+            <div
+              style={{
+                fontSize: 13,
+                color: "var(--text-muted)",
+                padding: "8px 2px",
+              }}
+            >
+              Для версии {activeProfile.mcVersion} пока нет модов в каталоге Modrinth.
+            </div>
+          ) : (
+            <div className="quick-mods-grid">
+              {trendingMods.map((hit) => {
+                const isInstalled = installedProjectIds.has(hit.projectId);
+                const isInstalling = installingId === hit.projectId;
+                return (
+                  <div key={hit.projectId} className="quick-mod-card">
+                    <div className="quick-mod-top">
+                      {hit.iconUrl ? (
+                        <img
+                          className="quick-mod-icon"
+                          src={hit.iconUrl}
+                          alt={hit.title}
+                        />
+                      ) : (
+                        <div className="quick-mod-icon">
+                          <Package size={18} />
+                        </div>
+                      )}
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div className="quick-mod-title" title={hit.title}>
+                          {hit.title}
+                        </div>
+                        <div className="quick-mod-dl">
+                          {formatDownloads(hit.downloads)} скачиваний
+                        </div>
+                      </div>
+                    </div>
+                    <div className="quick-mod-desc">{hit.description}</div>
+                    <div style={{ marginTop: "auto" }}>
+                      {isInstalled ? (
+                        <button
+                          className="btn btn-success"
+                          style={{ width: "100%", padding: "7px 12px" }}
+                          disabled
+                        >
+                          <Check size={14} />
+                          Установлен
+                        </button>
+                      ) : (
+                        <button
+                          className="btn btn-secondary"
+                          style={{ width: "100%", padding: "7px 12px" }}
+                          disabled={isInstalling}
+                          onClick={() => handleQuickInstallMod(hit)}
+                        >
+                          {isInstalling ? (
+                            <Loader2 size={14} className="spin" />
+                          ) : (
+                            <Download size={14} />
+                          )}
+                          {isInstalling ? "Установка..." : "Установить"}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+});

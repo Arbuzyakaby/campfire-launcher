@@ -1,0 +1,105 @@
+export type LoaderType = "vanilla" | "fabric" | "neoforge";
+
+export interface LauncherSettings {
+  username: string;
+  ramMb: number;
+  javaPath: string;
+  theme: "dark" | "light";
+  dataDir: string;
+  closeOnLaunch: boolean;
+  windowWidth: number;
+  windowHeight: number;
+  fullscreen: boolean;
+  customJvmArgs: string;
+  downloadConcurrency: number;
+  openConsoleOnLaunch: boolean;
+}
+
+export interface Profile {
+  id: string;
+  name: string;
+  mcVersion: string;
+  loader: LoaderType;
+  loaderVersion: string | null;
+  iconColor: string;
+  createdAt: string;
+  lastPlayed: string | null;
+  ramMb: number | null;
+}
+
+export interface McVersionSummary {
+  id: string;
+  versionType: string;
+  releaseTime: string;
+}
+
+export interface JavaInfo {
+  path: string;
+  version: string;
+  valid: boolean;
+}
+
+export interface LaunchProgress {
+  profileId: string;
+  stage: string;
+  current: number;
+  total: number;
+  percent: number;
+}
+
+export interface GameLogEvent {
+  id?: number;
+  timestamp: string;
+  level: "info" | "warn" | "error";
+  line: string;
+}
+
+export interface GameStatusEvent {
+  profileId: string | null;
+  status: "idle" | "preparing" | "running";
+  message: string | null;
+}
+
+export interface InstalledMod {
+  fileName: string;
+  enabled: boolean;
+  sizeBytes: number;
+  projectId: string | null;
+  versionId: string | null;
+  name: string;
+  versionNumber: string | null;
+  iconUrl: string | null;
+  description: string | null;
+}
+
+export interface ModrinthHit {
+  projectId: string;
+  slug: string;
+  title: string;
+  description: string;
+  author: string;
+  downloads: number;
+  iconUrl: string | null;
+  categories: string[];
+  versions: string[];
+}
+
+export interface ModrinthSearchResponse {
+  hits: ModrinthHit[];
+  totalHits: number;
+  offset: number;
+  limit: number;
+}
+
+export interface InstallModResult {
+  installed: string[];
+  skipped: string[];
+}
+
+export type TabId = "profiles" | "mods" | "console" | "settings";
+
+export interface ToastItem {
+  id: number;
+  type: "success" | "error" | "info";
+  text: string;
+}

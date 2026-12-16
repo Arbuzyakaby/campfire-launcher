@@ -1,0 +1,62 @@
+import { invoke } from "@tauri-apps/api/core";
+import type {
+  InstallModResult,
+  InstalledMod,
+  JavaInfo,
+  LauncherSettings,
+  LoaderType,
+  McVersionSummary,
+  ModrinthSearchResponse,
+  Profile,
+} from "./types";
+
+export const api = {
+  getSettings: () => invoke<LauncherSettings>("get_settings"),
+  updateSettings: (settings: LauncherSettings) =>
+    invoke<LauncherSettings>("update_settings", { settings }),
+
+  getProfiles: () => invoke<Profile[]>("get_profiles"),
+  createProfile: (params: {
+    name: string;
+    mcVersion: string;
+    loader: LoaderType;
+    loaderVersion: string | null;
+    iconColor: string;
+  }) => invoke<Profile>("create_profile", params),
+  deleteProfile: (profileId: string, deleteFiles: boolean) =>
+    invoke<void>("delete_profile", { profileId, deleteFiles }),
+
+  getMcVersions: () => invoke<McVersionSummary[]>("get_mc_versions"),
+  getFabricLoaders: (mcVersion: string) =>
+    invoke<string[]>("get_fabric_loaders", { mcVersion }),
+  getNeoforgeLoaders: (mcVersion: string) =>
+    invoke<string[]>("get_neoforge_loaders", { mcVersion }),
+
+  detectJava: () => invoke<JavaInfo[]>("detect_java"),
+  verifyJava: (path: string) => invoke<JavaInfo>("verify_java", { path }),
+
+  launchGame: (profileId: string) => invoke<void>("launch_game", { profileId }),
+  stopGame: () => invoke<void>("stop_game"),
+
+  searchModrinth: (params: {
+    query: string;
+    mcVersion: string;
+    loader?: string;
+    sort: string;
+    offset: number;
+    limit: number;
+  }) => invoke<ModrinthSearchResponse>("search_modrinth", params),
+
+  installModrinthMod: (profileId: string, projectId: string) =>
+    invoke<InstallModResult>("install_modrinth_mod", { profileId, projectId }),
+
+  getInstalledMods: (profileId: string) =>
+    invoke<InstalledMod[]>("get_installed_mods", { profileId }),
+  toggleInstalledMod: (profileId: string, fileName: string) =>
+    invoke<boolean>("toggle_installed_mod", { profileId, fileName }),
+  deleteInstalledMod: (profileId: string, fileName: string) =>
+    invoke<void>("delete_installed_mod", { profileId, fileName }),
+
+  openFolder: (target: "data" | "instance" | "mods", profileId?: string) =>
+    invoke<void>("open_folder", { target, profileId: profileId ?? null }),
+};

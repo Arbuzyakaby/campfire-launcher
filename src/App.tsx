@@ -1,0 +1,599 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
+import {
+  AlertCircle,
+  CheckCircle2,
+  Flame,
+  FolderOpen,
+  Info,
+  Layers,
+  Moon,
+  Package,
+  Plus,
+  Settings,
+  Sun,
+  Terminal,
+  X,
+} from "lucide-react";
+import { api } from "./api";
+import { ConsoleView } from "./components/ConsoleView";
+import { CreateProfileModal } from "./components/CreateProfileModal";
+import { LaunchPanel } from "./components/LaunchPanel";
+import { ModsView } from "./components/ModsView";
+import { ProfilesView } from "./components/ProfilesView";
+import { SettingsView } from "./components/SettingsView";
+import type {
+  GameLogEvent,
+  GameStatusEvent,
+  LaunchProgress,
+  LauncherSettings,
+  Profile,
+  TabId,
+  ToastItem,
+} from "./types";
+
+const TAB_TITLES: Record<TabId, { title: string; subtitle: string }> = {
+  profiles: {
+    title: "Сборки",
+    subtitle: "Управление профилями и быстрый запуск Minecraft",
+  },
+  mods: {
+    title: "Моды Modrinth",
+    subtitle: "Поиск, автоустановка зависимостей и управление .jar",
+  },
+  console: {
+    title: "Консоль",
+    subtitle: "Поток логов загрузки и игрового процесса",
+  },
+  settings: {
+    title: "Настройки",
+    subtitle: "Память, экран, Java, загрузка и оформление",
+  },
+};
+
+export default function App() {
+  const [tab, setTab] = useState<TabId>("profiles");
+  const [settings, setSettings] = useState<LauncherSettings | null>(null);
+  const [usernameDraft, setUsernameDraft] = useState("Player");
+  const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [selectedProfileId, setSelectedProfileId] = useState<string | null>(
+    null
+  );
+  const [showCreateModal, setShowCreateModal] = useState(false);
+
+  const [gameStatus, setGameStatus] = useState<GameStatusEvent>({
+    profileId: null,
+    status: "idle",
+    message: null,
+  });
+  const [launchingProfileId, setLaunchingProfileId] = useState<string | null>(
+    null
+  );
+  const [progress, setProgress] = useState<LaunchProgress | null>(null);
+  const [logs, setLogs] = useState<GameLogEvent[]>([]);
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+
+  const toastTimersRef = useRef<Map<number, number>>(new Map());
+  const logSeqRef = useRef(0);
+  const logBufferRef = useRef<GameLogEvent[]>([]);
+  const logFlushTimerRef = useRef<number | null>(null);
+
+  const dismissToast = useCallback((id: number) => {
+    const timer = toastTimersRef.current.get(id);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      toastTimersRef.current.delete(id);
+    }
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const addToast = useCallback(
+    (type: "success" | "error" | "info", text: string) => {
+      const id = Date.now() + Math.random();
+      setToasts((prev) => [...prev.slice(-3), { id, type, text }]);
+      const timer = window.setTimeout(() => {
+        toastTimersRef.current.delete(id);
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, 4200);
+      toastTimersRef.current.set(id, timer);
+    },
+    []
+  );
+
+  useEffect(() => {
+    const timers = toastTimersRef.current;
+    return () => {
+      timers.forEach((t) => window.clearTimeout(t));
+      timers.clear();
+      if (logFlushTimerRef.current !== null) {
+        window.clearTimeout(logFlushTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Initial load
+  useEffect(() => {
+    Promise.all([api.getSettings(), api.getProfiles()])
+      .then(([s, p]) => {
+        setSettings(s);
+        setUsernameDraft(s.username);
+        setProfiles(p);
+        if (p.length > 0) {
+          const newest = [...p].sort((a, b) =>
+            (b.lastPlayed ?? b.createdAt).localeCompare(
+              a.lastPlayed ?? a.createdAt
+            )
+          )[0];
+          setSelectedProfileId(newest.id);
+        }
+        document.documentElement.setAttribute("data-theme", s.theme);
+      })
+      .catch((e) => addToast("error", String(e)));
+  }, [addToast]);
+
+  // Listen to backend Tauri events (with log batching to avoid re-render storms)
+  useEffect(() => {
+    let cancelled = false;
+
+    const flushLogs = () => {
+      logFlushTimerRef.current = null;
+      if (cancelled || logBufferRef.current.length === 0) return;
+      const batch = logBufferRef.current;
+      logBufferRef.current = [];
+      setLogs((prev) => {
+        const next = prev.concat(batch);
+        return next.length > 1500 ? next.slice(-1500) : next;
+      });
+    };
+
+    const unlistenProgress = listen<LaunchProgress>("launch-progress", (e) => {
+      if (!cancelled) setProgress(e.payload);
+    });
+    const unlistenLog = listen<GameLogEvent>("game-log", (e) => {
+      if (cancelled) return;
+      logBufferRef.current.push({ ...e.payload, id: ++logSeqRef.current });
+      if (logFlushTimerRef.current === null) {
+        logFlushTimerRef.current = window.setTimeout(flushLogs, 60);
+      }
+    });
+    const unlistenStatus = listen<GameStatusEvent>("game-status", (e) => {
+      if (cancelled) return;
+      setGameStatus(e.payload);
+      if (e.payload.status === "idle") {
+        setProgress(null);
+        setLaunchingProfileId(null);
+        api.getProfiles().then((p) => { if (!cancelled) setProfiles(p); }).catch(() => {});
+        if (e.payload.message) {
+          addToast("error", e.payload.message);
+        }
+      } else if (e.payload.status === "running") {
+        setProgress(null);
+        api.getProfiles().then((p) => { if (!cancelled) setProfiles(p); }).catch(() => {});
+        if (e.payload.message) {
+          addToast("success", e.payload.message);
+        }
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      if (logFlushTimerRef.current !== null) {
+        window.clearTimeout(logFlushTimerRef.current);
+        logFlushTimerRef.current = null;
+      }
+      logBufferRef.current = [];
+      unlistenProgress.then((u) => u());
+      unlistenLog.then((u) => u());
+      unlistenStatus.then((u) => u());
+    };
+  }, [addToast]);
+
+  const handleSaveSettings = useCallback(
+    async (next: LauncherSettings) => {
+      const saved = await api.updateSettings(next);
+      setSettings(saved);
+      setUsernameDraft(saved.username);
+      document.documentElement.setAttribute("data-theme", saved.theme);
+    },
+    []
+  );
+
+  async function toggleTheme() {
+    if (!settings) return;
+    try {
+      const nextTheme = settings.theme === "dark" ? "light" : "dark";
+      await handleSaveSettings({ ...settings, theme: nextTheme });
+    } catch (e) {
+      addToast("error", String(e));
+    }
+  }
+
+  const commitUsername = useCallback(async () => {
+    if (!settings) return;
+    const clean = usernameDraft.trim() || "Player";
+    if (clean !== settings.username) {
+      try {
+        await handleSaveSettings({ ...settings, username: clean });
+        addToast("info", `Ник изменён на ${clean}`);
+      } catch (e) {
+        addToast("error", String(e));
+      }
+    } else {
+      setUsernameDraft(clean);
+    }
+  }, [settings, usernameDraft, handleSaveSettings, addToast]);
+
+  const handleLaunch = useCallback(
+    async (profile: Profile) => {
+      try {
+        setLaunchingProfileId(profile.id);
+        await commitUsername();
+        if (settings?.openConsoleOnLaunch) {
+          setTab("console");
+        }
+        await api.launchGame(profile.id);
+      } catch (e) {
+        setLaunchingProfileId(null);
+        addToast("error", String(e));
+      }
+    },
+    [commitUsername, settings?.openConsoleOnLaunch, addToast]
+  );
+
+  const handleStop = useCallback(async () => {
+    try {
+      await api.stopGame();
+    } catch (e) {
+      addToast("error", String(e));
+    }
+  }, [addToast]);
+
+  const handleDeleteProfile = useCallback(
+    async (profile: Profile) => {
+      try {
+        await api.deleteProfile(profile.id, true);
+        setProfiles((prev) => {
+          const rest = prev.filter((p) => p.id !== profile.id);
+          if (selectedProfileId === profile.id) {
+            setSelectedProfileId(rest[0]?.id ?? null);
+          }
+          return rest;
+        });
+        addToast("info", `Сборка «${profile.name}» удалена`);
+      } catch (e) {
+        addToast("error", String(e));
+      }
+    },
+    [selectedProfileId, addToast]
+  );
+
+  const handleQuickCreate = useCallback(
+    async (loader: "fabric" | "vanilla") => {
+      try {
+        const versions = await api.getMcVersions();
+        const latestRelease =
+          versions.find((v) => v.versionType === "release") ?? versions[0];
+        if (!latestRelease) {
+          addToast("error", "Не удалось получить список версий Minecraft");
+          return;
+        }
+
+        let loaderVersion: string | null = null;
+        let targetVersion = latestRelease.id;
+
+        if (loader === "fabric") {
+          const releases = versions
+            .filter((v) => v.versionType === "release")
+            .slice(0, 6);
+          for (const rel of releases) {
+            try {
+              const loaders = await api.getFabricLoaders(rel.id);
+              if (loaders.length > 0) {
+                targetVersion = rel.id;
+                loaderVersion = loaders[0];
+                break;
+              }
+            } catch {
+              // Try next release
+            }
+          }
+          if (!loaderVersion) {
+            addToast("error", "Не найден Fabric Loader для последних версий");
+            return;
+          }
+        }
+
+        const created = await api.createProfile({
+          name:
+            loader === "fabric"
+              ? `Fabric ${targetVersion}`
+              : `Vanilla ${targetVersion}`,
+          mcVersion: targetVersion,
+          loader,
+          loaderVersion,
+          iconColor: loader === "fabric" ? "#f97316" : "#22c55e",
+        });
+
+        setProfiles((prev) => [...prev, created]);
+        setSelectedProfileId(created.id);
+        addToast("success", `Сборка «${created.name}» создана и готова к запуску`);
+      } catch (e) {
+        addToast("error", String(e));
+      }
+    },
+    [addToast]
+  );
+
+  const handleOpenCreateModal = useCallback(() => setShowCreateModal(true), []);
+  const handleOpenMods = useCallback((profile: Profile) => {
+    setSelectedProfileId(profile.id);
+    setTab("mods");
+  }, []);
+  const handleOpenConsole = useCallback(() => setTab("console"), []);
+  const handleClearLogs = useCallback(() => setLogs([]), []);
+  const handleLogsCopied = useCallback(
+    () => addToast("info", "Логи скопированы в буфер"),
+    [addToast]
+  );
+
+  const theme = settings?.theme ?? "dark";
+  const launchTargetProfile = useMemo(
+    () =>
+      profiles.find(
+        (p) => p.id === (gameStatus.profileId ?? launchingProfileId)
+      ) ?? null,
+    [profiles, gameStatus.profileId, launchingProfileId]
+  );
+  const activeProfile = useMemo(
+    () => profiles.find((p) => p.id === selectedProfileId) ?? profiles[0] ?? null,
+    [profiles, selectedProfileId]
+  );
+
+  async function handleHeaderOpenFolder() {
+    try {
+      if (tab === "mods" && activeProfile) {
+        await api.openFolder("mods", activeProfile.id);
+      } else if (tab === "profiles" && activeProfile) {
+        await api.openFolder("instance", activeProfile.id);
+      } else {
+        await api.openFolder("data");
+      }
+    } catch (e) {
+      addToast("error", String(e));
+    }
+  }
+
+  const headerMeta = TAB_TITLES[tab];
+
+  return (
+    <div className="app-shell">
+      <aside className="sidebar">
+        <div className="brand">
+          <div className="brand-icon">
+            <Flame size={20} />
+          </div>
+          <div>
+            <div className="brand-title">Campfire</div>
+            <div className="brand-sub">Minecraft Launcher</div>
+          </div>
+        </div>
+
+        <nav className="nav-list">
+          <button
+            className={`nav-item ${tab === "profiles" ? "active" : ""}`}
+            onClick={() => setTab("profiles")}
+          >
+            <Layers size={17} />
+            Сборки
+            <span className="nav-badge">{profiles.length}</span>
+          </button>
+
+          <button
+            className={`nav-item ${tab === "mods" ? "active" : ""}`}
+            onClick={() => setTab("mods")}
+          >
+            <Package size={17} />
+            Моды Modrinth
+          </button>
+
+          <button
+            className={`nav-item ${tab === "console" ? "active" : ""}`}
+            onClick={() => setTab("console")}
+          >
+            <Terminal size={17} />
+            Консоль
+            {logs.length > 0 && (
+              <span className="nav-badge">{logs.length}</span>
+            )}
+          </button>
+
+          <button
+            className={`nav-item ${tab === "settings" ? "active" : ""}`}
+            onClick={() => setTab("settings")}
+          >
+            <Settings size={17} />
+            Настройки
+          </button>
+        </nav>
+
+        <div className="sidebar-footer">
+          <div className="player-card">
+            <div className="player-avatar">
+              {(usernameDraft.trim() || "P").slice(0, 1).toUpperCase()}
+            </div>
+            <div className="player-info">
+              <div className="player-label">Офлайн-ник</div>
+              <input
+                className="player-input"
+                value={usernameDraft}
+                maxLength={16}
+                onChange={(e) => setUsernameDraft(e.target.value)}
+                onBlur={commitUsername}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    (e.target as HTMLInputElement).blur();
+                  }
+                }}
+              />
+            </div>
+          </div>
+
+          <div
+            role="button"
+            tabIndex={0}
+            className={`theme-pill ${theme === "light" ? "is-light" : ""}`}
+            onClick={toggleTheme}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                toggleTheme();
+              }
+            }}
+            aria-label="Переключить тему оформления"
+          >
+            <div className="theme-pill-slider" />
+            <span className={`theme-pill-opt ${theme === "dark" ? "is-active" : ""}`}>
+              <Moon size={13} />
+              Тёмная
+            </span>
+            <span className={`theme-pill-opt ${theme === "light" ? "is-active" : ""}`}>
+              <Sun size={13} />
+              Светлая
+            </span>
+          </div>
+        </div>
+      </aside>
+
+      <div className="main-column">
+        {/* Unified Top Header Bar */}
+        <header className="app-topbar">
+          <div className="topbar-left">
+            <h1 className="topbar-title">{headerMeta.title}</h1>
+            <span className="topbar-sep">·</span>
+            <span className="topbar-sub">{headerMeta.subtitle}</span>
+          </div>
+
+          <div className="topbar-actions">
+            <button
+              className="btn btn-secondary topbar-btn"
+              title={
+                tab === "mods" && activeProfile
+                  ? "Открыть папку mods сборки"
+                  : tab === "profiles" && activeProfile
+                  ? "Открыть папку выбранной сборки"
+                  : "Открыть папку данных лаунчера"
+              }
+              onClick={handleHeaderOpenFolder}
+            >
+              <FolderOpen size={15} />
+              {tab === "mods" && activeProfile
+                ? "Папка mods"
+                : tab === "profiles" && activeProfile
+                ? "Папка сборки"
+                : "Папка данных"}
+            </button>
+
+            <button
+              className="btn btn-primary topbar-btn"
+              onClick={() => setShowCreateModal(true)}
+            >
+              <Plus size={15} />
+              Новая сборка
+            </button>
+          </div>
+        </header>
+
+        <main className="main-scroll">
+          {tab === "profiles" && (
+            <ProfilesView
+              profiles={profiles}
+              selectedProfileId={selectedProfileId}
+              onSelectProfile={setSelectedProfileId}
+              gameStatus={gameStatus}
+              onCreateClick={handleOpenCreateModal}
+              onQuickCreate={handleQuickCreate}
+              onLaunch={handleLaunch}
+              onStop={handleStop}
+              onOpenMods={handleOpenMods}
+              onDelete={handleDeleteProfile}
+              onToast={addToast}
+            />
+          )}
+
+          {tab === "mods" && (
+            <ModsView
+              profiles={profiles}
+              selectedProfileId={selectedProfileId}
+              onSelectProfile={setSelectedProfileId}
+              onCreateProfileClick={handleOpenCreateModal}
+              onToast={addToast}
+            />
+          )}
+
+          {tab === "console" && (
+            <ConsoleView
+              logs={logs}
+              onClear={handleClearLogs}
+              onCopied={handleLogsCopied}
+            />
+          )}
+
+          {tab === "settings" && settings && (
+            <SettingsView
+              settings={settings}
+              onSave={handleSaveSettings}
+              onToast={addToast}
+            />
+          )}
+        </main>
+
+        <LaunchPanel
+          gameStatus={gameStatus}
+          progress={progress}
+          profile={launchTargetProfile}
+          onOpenConsole={handleOpenConsole}
+          onStop={handleStop}
+        />
+      </div>
+
+      {showCreateModal && (
+        <CreateProfileModal
+          onClose={() => setShowCreateModal(false)}
+          onCreated={(created) => {
+            setProfiles((prev) => [...prev, created]);
+            setSelectedProfileId(created.id);
+            setShowCreateModal(false);
+            addToast("success", `Сборка «${created.name}» создана`);
+          }}
+          onError={(msg) => addToast("error", msg)}
+        />
+      )}
+
+      <div className="toast-container">
+        {toasts.map((t) => (
+          <div key={t.id} className={`toast ${t.type}`}>
+            <span className={`toast-icon ${t.type}`}>
+              {t.type === "success" ? (
+                <CheckCircle2 size={16} />
+              ) : t.type === "error" ? (
+                <AlertCircle size={16} />
+              ) : (
+                <Info size={16} />
+              )}
+            </span>
+            <span className="toast-text">{t.text}</span>
+            <button
+              type="button"
+              className="toast-close"
+              aria-label="Закрыть уведомление"
+              onClick={() => dismissToast(t.id)}
+            >
+              <X size={14} />
+            </button>
+            <span className={`toast-timer ${t.type}`} />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
