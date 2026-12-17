@@ -14,6 +14,7 @@ export interface LauncherSettings {
   downloadConcurrency: number;
   openConsoleOnLaunch: boolean;
   onboardingCompleted: boolean;
+  autoSelectJava: boolean;
 }
 
 export interface Profile {
@@ -27,6 +28,7 @@ export interface Profile {
   createdAt: string;
   lastPlayed: string | null;
   ramMb: number | null;
+  javaPath?: string | null;
 }
 
 export interface McVersionSummary {
@@ -39,6 +41,18 @@ export interface JavaInfo {
   path: string;
   version: string;
   valid: boolean;
+  majorVersion?: number | null;
+  vendor?: string;
+  arch?: string;
+  source?: string;
+}
+
+export interface JavaRecommendation {
+  mcVersion: string;
+  requiredMajor: number;
+  selected: JavaInfo | null;
+  status: "exact" | "compatible" | "mismatch" | "missing";
+  reason: string;
 }
 
 export interface LaunchProgress {

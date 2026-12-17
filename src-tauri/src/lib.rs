@@ -7,17 +7,17 @@ mod updater;
 
 use chrono::Local;
 use config::{
-    instance_dir, load_profiles, load_settings, migrate_profile_folders, mods_dir,
-    profile_folder_key, save_profiles, save_settings, unique_instance_folder_name,
+    cache_dir, instance_dir, load_profiles, load_settings, migrate_profile_folders, mods_dir,
+    profile_folder_key, save_profiles, save_settings, unique_instance_folder_name, write_atomic,
 };
-use java::{check_java, detect_java_installations};
+use java::{check_java, detect_java_installations, select_best_java};
 use minecraft::{
     emit_log, emit_status, fetch_fabric_loaders, fetch_mc_versions, fetch_neoforge_loaders,
     launch_profile, stop_running_game, RunningGame,
 };
 use models::{
-    InstallModResult, InstalledMod, JavaInfo, LauncherSettings, LoaderType, McVersionSummary,
-    ModrinthSearchResponse, Profile,
+    InstallModResult, InstalledMod, JavaInfo, JavaRecommendation, LauncherSettings, LoaderType,
+    McVersionSummary, ModrinthSearchResponse, Profile,
 };
 use reqwest::Client;
 use std::collections::HashMap;
@@ -25,11 +25,12 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 use tokio::sync::{Mutex, RwLock};
 use uuid::Uuid;
 
 const CACHE_TTL: Duration = Duration::from_secs(600);
+const MODRINTH_CACHE_TTL: Duration = Duration::from_secs(180);
 
 struct AppState {
     http: Client,
@@ -39,6 +40,35 @@ struct AppState {
     mc_versions_cache: Arc<RwLock<Option<(Instant, Vec<McVersionSummary>)>>>,
     fabric_loaders_cache: Arc<RwLock<HashMap<String, (Instant, Vec<String>)>>>,
     neoforge_loaders_cache: Arc<RwLock<HashMap<String, (Instant, Vec<String>)>>>,
+    java_cache: Arc<RwLock<Option<Vec<JavaInfo>>>>,
+    modrinth_search_cache: Arc<RwLock<HashMap<String, (Instant, ModrinthSearchResponse)>>>,
+}
+
+async fn get_or_detect_javas(state: &AppState, force: bool) -> Result<Vec<JavaInfo>, String> {
+    if !force {
+        let cache = state.java_cache.read().await;
+        if let Some(list) = cache.as_ref() {
+            return Ok(list.clone());
+        }
+    }
+    let detected = tokio::task::spawn_blocking(detect_java_installations)
+        .await
+        .map_err(|e| e.to_string())?;
+    *state.java_cache.write().await = Some(detected.clone());
+    Ok(detected)
+}
+
+fn load_mc_versions_disk_cache() -> Option<Vec<McVersionSummary>> {
+    let path = cache_dir().join("mc_versions.json");
+    let text = fs::read_to_string(path).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+fn save_mc_versions_disk_cache(list: &[McVersionSummary]) {
+    let path = cache_dir().join("mc_versions.json");
+    if let Ok(json) = serde_json::to_vec(list) {
+        let _ = write_atomic(&path, &json);
+    }
 }
 
 async fn resolve_folder_key(state: &AppState, profile_id: &str) -> String {
@@ -81,6 +111,8 @@ async fn create_profile(
     loader: LoaderType,
     loader_version: Option<String>,
     icon_color: String,
+    ram_mb: Option<u32>,
+    java_path: Option<String>,
 ) -> Result<Profile, String> {
     let trimmed = name.trim();
     if trimmed.is_empty() {
@@ -90,6 +122,10 @@ async fn create_profile(
     let data_dir = PathBuf::from(&state.settings.read().await.data_dir);
     let mut profiles = state.profiles.write().await;
     let folder_name = unique_instance_folder_name(&data_dir, trimmed, &profiles);
+
+    let clean_java = java_path
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
 
     let profile = Profile {
         id: Uuid::new_v4().to_string(),
@@ -101,7 +137,8 @@ async fn create_profile(
         icon_color,
         created_at: Local::now().to_rfc3339(),
         last_played: None,
-        ram_mb: None,
+        ram_mb: ram_mb.map(|r| r.clamp(1024, 16384)),
+        java_path: clean_java,
     };
 
     profiles.push(profile.clone());
@@ -175,8 +212,27 @@ async fn get_mc_versions(state: State<'_, AppState>) -> Result<Vec<McVersionSumm
             }
         }
     }
+    // Try fast disk cache first (stale-while-revalidate)
+    if let Ok(Some(disk_list)) = tokio::task::spawn_blocking(load_mc_versions_disk_cache).await {
+        if !disk_list.is_empty() {
+            *state.mc_versions_cache.write().await = Some((Instant::now(), disk_list.clone()));
+            let http = state.http.clone();
+            let cache_arc = state.mc_versions_cache.clone();
+            tokio::spawn(async move {
+                if let Ok(fresh) = fetch_mc_versions(&http).await {
+                    *cache_arc.write().await = Some((Instant::now(), fresh.clone()));
+                    let _ = tokio::task::spawn_blocking(move || save_mc_versions_disk_cache(&fresh)).await;
+                }
+            });
+            return Ok(disk_list);
+        }
+    }
     let list = fetch_mc_versions(&state.http).await?;
     *state.mc_versions_cache.write().await = Some((Instant::now(), list.clone()));
+    let to_save = list.clone();
+    tokio::spawn(async move {
+        let _ = tokio::task::spawn_blocking(move || save_mc_versions_disk_cache(&to_save)).await;
+    });
     Ok(list)
 }
 
@@ -225,10 +281,11 @@ async fn get_neoforge_loaders(
 }
 
 #[tauri::command]
-async fn detect_java() -> Result<Vec<JavaInfo>, String> {
-    tokio::task::spawn_blocking(detect_java_installations)
-        .await
-        .map_err(|e| e.to_string())
+async fn detect_java(
+    state: State<'_, AppState>,
+    force: Option<bool>,
+) -> Result<Vec<JavaInfo>, String> {
+    get_or_detect_javas(&state, force.unwrap_or(false)).await
 }
 
 #[tauri::command]
@@ -236,6 +293,21 @@ async fn verify_java(path: String) -> Result<JavaInfo, String> {
     tokio::task::spawn_blocking(move || check_java(&path))
         .await
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn recommend_java_for_version(
+    state: State<'_, AppState>,
+    mc_version: String,
+) -> Result<JavaRecommendation, String> {
+    let javas = get_or_detect_javas(&state, false).await?;
+    let preferred = state.settings.read().await.java_path.clone();
+    Ok(select_best_java(
+        &mc_version,
+        None,
+        &javas,
+        Some(&preferred),
+    ))
 }
 
 #[tauri::command]
@@ -265,6 +337,7 @@ async fn launch_game(
     }
 
     let settings = state.settings.read().await.clone();
+    let installed_javas = get_or_detect_javas(&state, false).await.unwrap_or_default();
     let http = state.http.clone();
     let running = state.running_game.clone();
     let profiles_state = state.profiles.clone();
@@ -278,6 +351,7 @@ async fn launch_game(
             profiles_state,
             profile,
             settings,
+            installed_javas,
         )
         .await
         {
@@ -312,7 +386,16 @@ async fn search_modrinth(
     limit: u64,
 ) -> Result<ModrinthSearchResponse, String> {
     let loader_str = loader.as_deref().unwrap_or("fabric");
-    modrinth::search_mods(
+    let cache_key = format!("{query}|{mc_version}|{loader_str}|{sort}|{offset}|{limit}");
+    {
+        let cache = state.modrinth_search_cache.read().await;
+        if let Some((ts, resp)) = cache.get(&cache_key) {
+            if ts.elapsed() < MODRINTH_CACHE_TTL {
+                return Ok(resp.clone());
+            }
+        }
+    }
+    let resp = modrinth::search_mods(
         &state.http,
         &query,
         &mc_version,
@@ -321,7 +404,15 @@ async fn search_modrinth(
         offset,
         limit,
     )
-    .await
+    .await?;
+    {
+        let mut cache = state.modrinth_search_cache.write().await;
+        if cache.len() > 80 {
+            cache.clear();
+        }
+        cache.insert(cache_key, (Instant::now(), resp.clone()));
+    }
+    Ok(resp)
 }
 
 #[tauri::command]
@@ -466,10 +557,15 @@ async fn install_update(
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let http = Client::builder()
-        .user_agent("CampfireLauncher/1.2.0 (https://github.com/Arbuzyakaby/campfire-launcher)")
-        .connect_timeout(Duration::from_secs(8))
+        .user_agent(concat!(
+            "CampfireLauncher/",
+            env!("CARGO_PKG_VERSION"),
+            " (https://github.com/Arbuzyakaby/campfire-launcher)"
+        ))
+        .connect_timeout(Duration::from_secs(6))
         .read_timeout(Duration::from_secs(30))
-        .pool_max_idle_per_host(32)
+        .pool_max_idle_per_host(64)
+        .http2_adaptive_window(true)
         .tcp_nodelay(true)
         .build()
         .expect("Failed to initialize HTTP client");
@@ -488,11 +584,54 @@ pub fn run() {
         mc_versions_cache: Arc::new(RwLock::new(None)),
         fabric_loaders_cache: Arc::new(RwLock::new(HashMap::new())),
         neoforge_loaders_cache: Arc::new(RwLock::new(HashMap::new())),
+        java_cache: Arc::new(RwLock::new(None)),
+        modrinth_search_cache: Arc::new(RwLock::new(HashMap::new())),
     };
 
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .manage(state)
+        .setup(|app| {
+            // Warm up Java detection and Minecraft version manifest in background right after window opens
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let st = handle.state::<AppState>();
+                let java_cache = st.java_cache.clone();
+                let settings_arc = st.settings.clone();
+                let mc_cache = st.mc_versions_cache.clone();
+                let http = st.http.clone();
+
+                // Background Java discovery
+                tauri::async_runtime::spawn(async move {
+                    if let Ok(found) = tokio::task::spawn_blocking(detect_java_installations).await {
+                        if let Some(first) = found.first() {
+                            let mut s = settings_arc.write().await;
+                            if s.java_path.trim().is_empty() {
+                                s.java_path = first.path.clone();
+                                let snapshot = s.clone();
+                                drop(s);
+                                let _ = tokio::task::spawn_blocking(move || save_settings(&snapshot)).await;
+                            }
+                        }
+                        *java_cache.write().await = Some(found);
+                    }
+                });
+
+                // Background MC version manifest warmup (disk first, then network)
+                tauri::async_runtime::spawn(async move {
+                    if let Ok(Some(disk)) = tokio::task::spawn_blocking(load_mc_versions_disk_cache).await {
+                        if !disk.is_empty() {
+                            *mc_cache.write().await = Some((Instant::now(), disk));
+                        }
+                    }
+                    if let Ok(fresh) = fetch_mc_versions(&http).await {
+                        *mc_cache.write().await = Some((Instant::now(), fresh.clone()));
+                        let _ = tokio::task::spawn_blocking(move || save_mc_versions_disk_cache(&fresh)).await;
+                    }
+                });
+            });
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             get_settings,
             update_settings,
@@ -504,6 +643,7 @@ pub fn run() {
             get_neoforge_loaders,
             detect_java,
             verify_java,
+            recommend_java_for_version,
             launch_game,
             stop_game,
             search_modrinth,

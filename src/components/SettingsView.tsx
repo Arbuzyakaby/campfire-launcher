@@ -1,6 +1,8 @@
 import { memo, useEffect, useState } from "react";
 import {
+  Check,
   CheckCircle2,
+  Coffee,
   Download,
   Loader2,
   Monitor,
@@ -50,10 +52,19 @@ const RES_PRESETS = [
 
 const THREAD_TICKS = [
   { value: 4, label: "4" },
-  { value: 12, label: "12" },
-  { value: 20, label: "20" },
-  { value: 32, label: "32" },
+  { value: 24, label: "24" },
+  { value: 44, label: "44" },
+  { value: 64, label: "64" },
 ];
+
+function javaMcRangeLabel(major?: number | null): string {
+  if (!major) return "Любая";
+  if (major >= 25) return "MC 26.1+";
+  if (major >= 21) return "MC 1.20.5+";
+  if (major >= 17) return "MC 1.18–1.20.4";
+  if (major === 8) return "MC ≤1.16.5";
+  return `Java ${major}`;
+}
 
 export const SettingsView = memo(function SettingsView({
   settings,
@@ -71,12 +82,31 @@ export const SettingsView = memo(function SettingsView({
   const [draft, setDraft] = useState<LauncherSettings>(settings);
   const [javaCheck, setJavaCheck] = useState<JavaInfo | null>(null);
   const [detectedJavas, setDetectedJavas] = useState<JavaInfo[]>([]);
+  const [scanningJava, setScanningJava] = useState(false);
   const [saving, setSaving] = useState(false);
 
   // Sync draft when settings change from outside (e.g. sidebar theme toggle or username edit)
   useEffect(() => {
     setDraft(settings);
   }, [settings]);
+
+  // Instant load of detected Javas from backend cache on mount
+  useEffect(() => {
+    let active = true;
+    setScanningJava(true);
+    api
+      .detectJava(false)
+      .then((found) => {
+        if (active) setDetectedJavas(found);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setScanningJava(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   async function applySave(next: LauncherSettings) {
     const sanitized: LauncherSettings = {
@@ -92,7 +122,7 @@ export const SettingsView = memo(function SettingsView({
       ramMb: Math.max(1024, Math.min(16384, Math.round(Number(next.ramMb) || 4096))),
       downloadConcurrency: Math.max(
         4,
-        Math.min(32, Math.round(Number(next.downloadConcurrency) || 16))
+        Math.min(64, Math.round(Number(next.downloadConcurrency) || 24))
       ),
     };
     setDraft(sanitized);
@@ -106,19 +136,24 @@ export const SettingsView = memo(function SettingsView({
     }
   }
 
-  async function handleDetectJava() {
+  async function handleDetectJava(force = true) {
+    setScanningJava(true);
     try {
-      const found = await api.detectJava();
+      const found = await api.detectJava(force);
       setDetectedJavas(found);
       if (found.length === 0) {
         onToast("error", "Установленная Java не найдена автоматически");
       } else {
         setJavaCheck(found[0]);
-        await applySave({ ...draft, javaPath: found[0].path });
-        onToast("success", `Найдено версий Java: ${found.length}`);
+        if (!draft.javaPath.trim()) {
+          await applySave({ ...draft, javaPath: found[0].path });
+        }
+        onToast("success", `Найдено установок Java: ${found.length}`);
       }
     } catch (e) {
       onToast("error", String(e));
+    } finally {
+      setScanningJava(false);
     }
   }
 
@@ -345,8 +380,8 @@ export const SettingsView = memo(function SettingsView({
           <RangeSlider
             id="threads-slider"
             min={4}
-            max={32}
-            step={2}
+            max={64}
+            step={4}
             value={draft.downloadConcurrency}
             valueText={`${draft.downloadConcurrency} потоков`}
             ticks={THREAD_TICKS}
@@ -370,47 +405,115 @@ export const SettingsView = memo(function SettingsView({
 
         {/* Java Runtime */}
         <div className="setting-card">
-          <div>
-            <div className="setting-title">Java Runtime</div>
-            <div className="setting-desc">
-              Для Minecraft 1.20.5+ требуется Java 21, для 1.18–1.20.4 — Java 17+
+          <div className="setting-header">
+            <div>
+              <div className="setting-title">Java Runtime и автовыбор версий</div>
+              <div className="setting-desc">
+                Ищет JDK в системе, JAVA_HOME, PATH, Scoop, JetBrains и Minecraft Runtime
+              </div>
             </div>
-          </div>
-          <div className="row-inline">
-            <input
-              className="input"
-              style={{ flex: 1 }}
-              value={draft.javaPath}
-              onChange={(e) => setDraft({ ...draft, javaPath: e.target.value })}
-              onBlur={() => {
-                if (draft.javaPath !== settings.javaPath) {
-                  applySave(draft);
-                }
-              }}
-              placeholder="C:\Program Files\...\bin\java.exe"
-            />
-            <button className="btn btn-secondary" onClick={handleVerifyJava}>
-              Проверить
-            </button>
-            <button className="btn btn-secondary" onClick={handleDetectJava}>
-              <RefreshCw size={14} />
-              Автопоиск
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={scanningJava}
+              onClick={() => handleDetectJava(true)}
+            >
+              {scanningJava ? (
+                <Loader2 size={14} className="spin" />
+              ) : (
+                <RefreshCw size={14} />
+              )}
+              {scanningJava ? "Поиск..." : "Пересканировать"}
             </button>
           </div>
 
-          {detectedJavas.length > 1 && (
-            <select
-              className="select"
-              value={draft.javaPath}
-              onChange={(e) => applySave({ ...draft, javaPath: e.target.value })}
-            >
-              {detectedJavas.map((j) => (
-                <option key={j.path} value={j.path}>
-                  {j.version} — {j.path}
-                </option>
-              ))}
-            </select>
+          <div className="java-auto-box">
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontWeight: 700, fontSize: 13 }}>
+                Умный автовыбор Java при смене версии Minecraft
+              </div>
+              <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 2 }}>
+                Автоматически подставит Java 21 для 1.20.5+, Java 17 для 1.18–1.20.4 и Java 8 для ≤1.16.5
+              </div>
+            </div>
+            <ToggleSwitch
+              checked={draft.autoSelectJava}
+              label="Автоматически выбирать Java под версию Minecraft"
+              onChange={(val) => applySave({ ...draft, autoSelectJava: val })}
+            />
+          </div>
+
+          {detectedJavas.length > 0 ? (
+            <div className="java-list">
+              {detectedJavas.map((j) => {
+                const isSelected =
+                  draft.javaPath.trim().toLowerCase() === j.path.trim().toLowerCase();
+                return (
+                  <button
+                    key={j.path}
+                    type="button"
+                    className={`java-item-card ${isSelected ? "is-selected" : ""}`}
+                    onClick={() => {
+                      setJavaCheck(j);
+                      applySave({ ...draft, javaPath: j.path });
+                    }}
+                  >
+                    <div className="java-major-badge">
+                      {j.majorVersion ? `J${j.majorVersion}` : <Coffee size={15} />}
+                    </div>
+                    <div style={{ flex: 1, minWidth: 0, textAlign: "left" }}>
+                      <div className="row-inline" style={{ gap: 6, flexWrap: "wrap" }}>
+                        <span className="java-item-title">
+                          {j.vendor || "Java"} {j.majorVersion ?? ""}
+                        </span>
+                        <span className="pill">{javaMcRangeLabel(j.majorVersion)}</span>
+                        {j.source && <span className="pill">{j.source}</span>}
+                        {j.arch && <span className="pill">{j.arch}</span>}
+                      </div>
+                      <div className="java-item-path" title={j.path}>
+                        {j.path}
+                      </div>
+                    </div>
+                    {isSelected && (
+                      <span className="java-selected-mark" title="Выбрана по умолчанию">
+                        <Check size={15} />
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            !scanningJava && (
+              <div className="java-hint-bar is-warn">
+                <XCircle size={15} />
+                <span>
+                  Java не найдена на ПК. Установите Eclipse Temurin 21 (или 17/8 для старых версий) и нажмите «Пересканировать».
+                </span>
+              </div>
+            )
           )}
+
+          <div className="form-group" style={{ marginTop: 4 }}>
+            <label className="form-label">Путь к Java по умолчанию (или вручную)</label>
+            <div className="row-inline">
+              <input
+                className="input"
+                style={{ flex: 1 }}
+                value={draft.javaPath}
+                onChange={(e) => setDraft({ ...draft, javaPath: e.target.value })}
+                onBlur={() => {
+                  if (draft.javaPath !== settings.javaPath) {
+                    applySave(draft);
+                  }
+                }}
+                placeholder="C:\Program Files\Eclipse Adoptium\jdk-21\bin\java.exe"
+              />
+              <button type="button" className="btn btn-secondary" onClick={handleVerifyJava}>
+                Проверить
+              </button>
+            </div>
+          </div>
 
           {javaCheck && (
             <div
@@ -426,7 +529,10 @@ export const SettingsView = memo(function SettingsView({
               ) : (
                 <XCircle size={16} />
               )}
-              <span>{javaCheck.version}</span>
+              <span>
+                {javaCheck.version}
+                {javaCheck.majorVersion ? ` (Java ${javaCheck.majorVersion})` : ""}
+              </span>
             </div>
           )}
         </div>

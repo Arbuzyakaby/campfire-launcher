@@ -1,4 +1,3 @@
-use crate::java::detect_java_installations;
 use crate::models::{LauncherSettings, Profile};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -58,25 +57,14 @@ pub fn load_settings() -> LauncherSettings {
             if settings.data_dir.trim().is_empty() {
                 settings.data_dir = default_data_dir().to_string_lossy().to_string();
             }
-            if settings.java_path.trim().is_empty() {
-                if let Some(j) = detect_java_installations().into_iter().next() {
-                    settings.java_path = j.path;
-                }
-            }
             return settings;
         }
     }
 
-    let auto_java = detect_java_installations()
-        .into_iter()
-        .next()
-        .map(|j| j.path)
-        .unwrap_or_else(|| "java".to_string());
-
     let defaults = LauncherSettings {
         username: "Player".to_string(),
         ram_mb: 4096,
-        java_path: auto_java,
+        java_path: String::new(),
         theme: "dark".to_string(),
         data_dir: default_data_dir().to_string_lossy().to_string(),
         close_on_launch: false,
@@ -84,12 +72,17 @@ pub fn load_settings() -> LauncherSettings {
         window_height: 720,
         fullscreen: false,
         custom_jvm_args: String::new(),
-        download_concurrency: 16,
+        download_concurrency: 24,
         open_console_on_launch: false,
         onboarding_completed: false,
+        auto_select_java: true,
     };
     let _ = save_settings(&defaults);
     defaults
+}
+
+pub fn cache_dir() -> PathBuf {
+    config_dir().join("cache")
 }
 
 pub fn save_settings(settings: &LauncherSettings) -> Result<(), String> {

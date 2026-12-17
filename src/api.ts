@@ -3,6 +3,7 @@ import type {
   InstallModResult,
   InstalledMod,
   JavaInfo,
+  JavaRecommendation,
   LauncherSettings,
   LoaderType,
   McVersionSummary,
@@ -23,6 +24,8 @@ export const api = {
     loader: LoaderType;
     loaderVersion: string | null;
     iconColor: string;
+    ramMb?: number | null;
+    javaPath?: string | null;
   }) => invoke<Profile>("create_profile", params),
   deleteProfile: (profileId: string, deleteFiles: boolean) =>
     invoke<void>("delete_profile", { profileId, deleteFiles }),
@@ -33,8 +36,10 @@ export const api = {
   getNeoforgeLoaders: (mcVersion: string) =>
     invoke<string[]>("get_neoforge_loaders", { mcVersion }),
 
-  detectJava: () => invoke<JavaInfo[]>("detect_java"),
+  detectJava: (force = false) => invoke<JavaInfo[]>("detect_java", { force }),
   verifyJava: (path: string) => invoke<JavaInfo>("verify_java", { path }),
+  recommendJavaForVersion: (mcVersion: string) =>
+    invoke<JavaRecommendation>("recommend_java_for_version", { mcVersion }),
 
   launchGame: (profileId: string) => invoke<void>("launch_game", { profileId }),
   stopGame: () => invoke<void>("stop_game"),

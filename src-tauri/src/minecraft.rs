@@ -1,7 +1,8 @@
 use crate::config::{instance_dir, profile_folder_key, save_profiles, write_atomic};
+use crate::java::{check_java, select_best_java};
 use crate::models::{
-    GameLogEvent, GameStatusEvent, LaunchProgress, LauncherSettings, LoaderType, McVersionSummary,
-    Profile,
+    GameLogEvent, GameStatusEvent, JavaInfo, LaunchProgress, LauncherSettings, LoaderType,
+    McVersionSummary, Profile,
 };
 use chrono::Local;
 use futures::stream::{self, StreamExt};
@@ -494,17 +495,90 @@ async fn download_batch(
     tasks: Vec<DownloadTask>,
     concurrency: usize,
 ) -> Result<(), String> {
-    let total = tasks.len();
+    if tasks.is_empty() {
+        return Ok(());
+    }
+
+    // Fast parallel disk pre-filter so already-present files never hit Tokio or create_dir_all
+    let missing_tasks: Vec<DownloadTask> = tokio::task::spawn_blocking(move || {
+        let threads = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4)
+            .min(8);
+        if tasks.len() < 32 || threads <= 1 {
+            return tasks
+                .into_iter()
+                .filter(|t| {
+                    if let Ok(meta) = fs::metadata(&t.path) {
+                        if let Some(exp) = t.expected_size {
+                            return meta.len() != exp;
+                        }
+                        return meta.len() == 0;
+                    }
+                    true
+                })
+                .collect();
+        }
+        let chunk_size = (tasks.len() + threads - 1) / threads;
+        let mut results: Vec<DownloadTask> = Vec::new();
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = tasks
+                .chunks(chunk_size)
+                .map(|chunk| {
+                    scope.spawn(move || {
+                        let mut miss = Vec::new();
+                        for t in chunk {
+                            let ok = fs::metadata(&t.path)
+                                .map(|m| {
+                                    t.expected_size
+                                        .map(|e| m.len() == e)
+                                        .unwrap_or(m.len() > 0)
+                                })
+                                .unwrap_or(false);
+                            if !ok {
+                                miss.push(t.clone());
+                            }
+                        }
+                        miss
+                    })
+                })
+                .collect();
+            for h in handles {
+                if let Ok(mut part) = h.join() {
+                    results.append(&mut part);
+                }
+            }
+        });
+        results
+    })
+    .await
+    .map_err(|e| format!("Ошибка проверки файлов: {e}"))?;
+
+    let total = missing_tasks.len();
     if total == 0 {
         return Ok(());
     }
+
+    // Pre-create unique parent directories once on blocking pool
+    let dirs_to_create: HashSet<PathBuf> = missing_tasks
+        .iter()
+        .filter_map(|t| t.path.parent().map(|p| p.to_path_buf()))
+        .collect();
+    let _ = tokio::task::spawn_blocking(move || {
+        for dir in dirs_to_create {
+            let _ = fs::create_dir_all(dir);
+        }
+    })
+    .await;
+
     emit_progress(app, profile_id, stage, 0, total);
     let done = Arc::new(AtomicUsize::new(0));
     let app_clone = app.clone();
     let pid = profile_id.to_string();
     let stage_str = stage.to_string();
+    let emit_every = (total / 40).clamp(1, 20);
 
-    let results: Vec<Result<(), String>> = stream::iter(tasks)
+    let results: Vec<Result<(), String>> = stream::iter(missing_tasks)
         .map(|task| {
             let client = client.clone();
             let done = done.clone();
@@ -514,7 +588,7 @@ async fn download_batch(
             async move {
                 let res = download_file(&client, &task).await;
                 let current = done.fetch_add(1, Ordering::Relaxed) + 1;
-                if current % 10 == 0 || current == total {
+                if current % emit_every == 0 || current == total {
                     emit_progress(&app, &pid, &stage_str, current, total);
                 }
                 res
@@ -1031,6 +1105,7 @@ pub async fn launch_profile(
     profiles_state: Arc<RwLock<Vec<Profile>>>,
     profile: Profile,
     settings: LauncherSettings,
+    installed_javas: Vec<JavaInfo>,
 ) -> Result<(), String> {
     let profile_id = profile.id.clone();
     emit_status(
@@ -1054,18 +1129,20 @@ pub async fn launch_profile(
     let assets_dir = data_dir.join("assets");
     let game_dir = instance_dir(&data_dir, profile_folder_key(&profile));
     let natives_dir = versions_dir.join(&profile.mc_version).join("natives");
-    let java_bin = if settings.java_path.trim().is_empty() {
-        "java".to_string()
-    } else {
-        settings.java_path.clone()
-    };
-    let concurrency = settings.download_concurrency.clamp(4, 32);
+    let concurrency = settings.download_concurrency.clamp(4, 64);
 
-    fs::create_dir_all(&versions_dir).map_err(|e| e.to_string())?;
-    fs::create_dir_all(&libraries_dir).map_err(|e| e.to_string())?;
-    fs::create_dir_all(&assets_dir).map_err(|e| e.to_string())?;
-    fs::create_dir_all(&game_dir).map_err(|e| e.to_string())?;
-    fs::create_dir_all(game_dir.join("mods")).map_err(|e| e.to_string())?;
+    let (r1, r2, r3, r4, r5) = tokio::join!(
+        tokio::fs::create_dir_all(&versions_dir),
+        tokio::fs::create_dir_all(&libraries_dir),
+        tokio::fs::create_dir_all(&assets_dir),
+        tokio::fs::create_dir_all(&game_dir),
+        tokio::fs::create_dir_all(game_dir.join("mods")),
+    );
+    r1.map_err(|e| e.to_string())?;
+    r2.map_err(|e| e.to_string())?;
+    r3.map_err(|e| e.to_string())?;
+    r4.map_err(|e| e.to_string())?;
+    r5.map_err(|e| e.to_string())?;
 
     // 1. Fetch or load Vanilla version JSON
     emit_progress(&app, &profile_id, "Загрузка метаданных версии...", 0, 1);
@@ -1123,7 +1200,81 @@ pub async fn launch_profile(
         json_val
     };
 
-    // 2. Download Client JAR first (NeoForge processors depend on it)
+    // 1.5 Smart Java selection per Minecraft version
+    let required_java_major = vanilla_json
+        .pointer("/javaVersion/majorVersion")
+        .and_then(|v| v.as_u64())
+        .map(|n| n as u32);
+
+    let java_bin = if let Some(custom_java) = profile
+        .java_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        emit_log(
+            &app,
+            "info",
+            format!("Используется Java из настроек сборки: {custom_java}"),
+        );
+        custom_java.to_string()
+    } else if settings.auto_select_java {
+        let rec = select_best_java(
+            &profile.mc_version,
+            required_java_major,
+            &installed_javas,
+            Some(&settings.java_path),
+        );
+        if let Some(best) = rec.selected {
+            let level = if rec.status == "mismatch" {
+                "warn"
+            } else {
+                "info"
+            };
+            emit_log(
+                &app,
+                level,
+                format!(
+                    "Автовыбор Java для MC {} (нужна Java {}): {} [{}]",
+                    profile.mc_version, rec.required_major, rec.reason, best.path
+                ),
+            );
+            best.path
+        } else {
+            emit_log(&app, "warn", rec.reason);
+            if settings.java_path.trim().is_empty() {
+                "java".to_string()
+            } else {
+                settings.java_path.clone()
+            }
+        }
+    } else {
+        let fallback = if settings.java_path.trim().is_empty() {
+            "java".to_string()
+        } else {
+            settings.java_path.clone()
+        };
+        if let Some(req) = required_java_major {
+            let check_path = fallback.clone();
+            if let Ok(info) = tokio::task::spawn_blocking(move || check_java(&check_path)).await {
+                if let Some(actual) = info.major_version {
+                    if actual < req || (req == 8 && actual > 8) {
+                        emit_log(
+                            &app,
+                            "warn",
+                            format!(
+                                "Внимание: для MC {} рекомендуется Java {}, но выбрана Java {} ({})",
+                                profile.mc_version, req, actual, fallback
+                            ),
+                        );
+                    }
+                }
+            }
+        }
+        fallback
+    };
+
+    // 2. Prepare Client JAR, Asset Index, and Loader JSON in parallel!
     let client_jar_path = versions_dir
         .join(&profile.mc_version)
         .join(format!("{}.jar", profile.mc_version));
@@ -1137,69 +1288,106 @@ pub async fn launch_profile(
         .to_string();
     let client_size = client_dl.get("size").and_then(|v| v.as_u64());
 
-    emit_progress(&app, &profile_id, "Скачивание клиента Minecraft...", 0, 1);
-    download_file(
-        &client,
-        &DownloadTask {
-            url: client_url,
-            path: client_jar_path.clone(),
-            expected_size: client_size,
-        },
-    )
-    .await?;
-    emit_progress(&app, &profile_id, "Скачивание клиента Minecraft...", 1, 1);
+    let asset_index_id = vanilla_json
+        .pointer("/assetIndex/id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("legacy")
+        .to_string();
+    let asset_index_url = vanilla_json
+        .pointer("/assetIndex/url")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "В манифесте отсутствует assetIndex.url".to_string())?
+        .to_string();
+    let asset_index_size = vanilla_json
+        .pointer("/assetIndex/size")
+        .and_then(|v| v.as_u64());
+    let asset_index_path = assets_dir
+        .join("indexes")
+        .join(format!("{asset_index_id}.json"));
 
-    // 3. If Fabric or NeoForge, fetch/install loader profile JSON
+    emit_progress(&app, &profile_id, "Подготовка клиента и метаданных...", 0, 1);
+
+    let client_task = DownloadTask {
+        url: client_url,
+        path: client_jar_path.clone(),
+        expected_size: client_size,
+    };
+    let asset_index_task = DownloadTask {
+        url: asset_index_url,
+        path: asset_index_path.clone(),
+        expected_size: asset_index_size,
+    };
+
     let loader_json: Option<Value> = match profile.loader {
         LoaderType::Fabric => {
-            let loader_ver = match &profile.loader_version {
-                Some(v) if !v.is_empty() => v.clone(),
-                _ => {
-                    let loaders = fetch_fabric_loaders(&client, &profile.mc_version).await?;
-                    loaders
-                        .into_iter()
-                        .next()
-                        .ok_or_else(|| format!("Нет доступного Fabric Loader для {}", profile.mc_version))?
-                }
+            let fabric_fut = async {
+                let loader_ver = match &profile.loader_version {
+                    Some(v) if !v.is_empty() => v.clone(),
+                    _ => {
+                        let loaders = fetch_fabric_loaders(&client, &profile.mc_version).await?;
+                        loaders
+                            .into_iter()
+                            .next()
+                            .ok_or_else(|| {
+                                format!("Нет доступного Fabric Loader для {}", profile.mc_version)
+                            })?
+                    }
+                };
+
+                let fabric_json_path = versions_dir
+                    .join(format!("fabric-loader-{}-{}", loader_ver, profile.mc_version))
+                    .join("fabric.json");
+
+                let fj: Value = if fabric_json_path.exists() {
+                    let txt = tokio::fs::read_to_string(&fabric_json_path)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    serde_json::from_str(&txt).map_err(|e| e.to_string())?
+                } else {
+                    let url = format!(
+                        "{FABRIC_META_BASE}/versions/loader/{}/{}/profile/json",
+                        profile.mc_version, loader_ver
+                    );
+                    let resp = client
+                        .get(&url)
+                        .send()
+                        .await
+                        .map_err(|e| format!("Ошибка загрузки профиля Fabric: {e}"))?;
+                    if !resp.status().is_success() {
+                        return Err(format!(
+                            "Fabric Meta вернул HTTP {} при загрузке профиля",
+                            resp.status()
+                        ));
+                    }
+                    let val: Value = resp
+                        .json()
+                        .await
+                        .map_err(|e| format!("Ошибка разбора профиля Fabric: {e}"))?;
+
+                    let pretty = serde_json::to_string_pretty(&val).map_err(|e| e.to_string())?;
+                    write_atomic(&fabric_json_path, pretty.as_bytes())?;
+                    val
+                };
+                Ok::<Value, String>(fj)
             };
 
-            let fabric_json_path = versions_dir
-                .join(format!("fabric-loader-{}-{}", loader_ver, profile.mc_version))
-                .join("fabric.json");
-
-            let fj: Value = if fabric_json_path.exists() {
-                let txt = tokio::fs::read_to_string(&fabric_json_path)
-                    .await
-                    .map_err(|e| e.to_string())?;
-                serde_json::from_str(&txt).map_err(|e| e.to_string())?
-            } else {
-                let url = format!(
-                    "{FABRIC_META_BASE}/versions/loader/{}/{}/profile/json",
-                    profile.mc_version, loader_ver
-                );
-                let resp = client
-                    .get(&url)
-                    .send()
-                    .await
-                    .map_err(|e| format!("Ошибка загрузки профиля Fabric: {e}"))?;
-                if !resp.status().is_success() {
-                    return Err(format!(
-                        "Fabric Meta вернул HTTP {} при загрузке профиля",
-                        resp.status()
-                    ));
-                }
-                let val: Value = resp
-                    .json()
-                    .await
-                    .map_err(|e| format!("Ошибка разбора профиля Fabric: {e}"))?;
-
-                let pretty = serde_json::to_string_pretty(&val).map_err(|e| e.to_string())?;
-                write_atomic(&fabric_json_path, pretty.as_bytes())?;
-                val
-            };
-            Some(fj)
+            let (c_res, a_res, f_res) = tokio::join!(
+                download_file(&client, &client_task),
+                download_file(&client, &asset_index_task),
+                fabric_fut
+            );
+            c_res?;
+            a_res?;
+            Some(f_res?)
         }
         LoaderType::Neoforge => {
+            let (c_res, a_res) = tokio::join!(
+                download_file(&client, &client_task),
+                download_file(&client, &asset_index_task)
+            );
+            c_res?;
+            a_res?;
+
             let nf_ver = match &profile.loader_version {
                 Some(v) if !v.is_empty() => v.clone(),
                 _ => {
@@ -1226,8 +1414,17 @@ pub async fn launch_profile(
             .await?;
             Some(nj)
         }
-        LoaderType::Vanilla => None,
+        LoaderType::Vanilla => {
+            let (c_res, a_res) = tokio::join!(
+                download_file(&client, &client_task),
+                download_file(&client, &asset_index_task)
+            );
+            c_res?;
+            a_res?;
+            None
+        }
     };
+    emit_progress(&app, &profile_id, "Клиент и метаданные готовы", 1, 1);
 
     // 4. Collect Libraries (Mod loader first so its newer ASM/libs take priority when deduplicating)
     let mut lib_tasks: Vec<DownloadTask> = Vec::new();
@@ -1369,16 +1566,37 @@ pub async fn launch_profile(
     )
     .await?;
 
-    // Extract native DLLs off the async runtime
+    // Extract native DLLs off the async runtime (cached via stamp file to skip on repeat launches)
     if !native_jars.is_empty() {
         let nj_list = native_jars;
         let nd = natives_dir.clone();
         tokio::task::spawn_blocking(move || -> Result<(), String> {
+            let mut sig_parts: Vec<String> = nj_list
+                .iter()
+                .map(|p| {
+                    let len = fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+                    format!(
+                        "{}:{len}",
+                        p.file_name().and_then(|n| n.to_str()).unwrap_or("")
+                    )
+                })
+                .collect();
+            sig_parts.sort();
+            let signature = sig_parts.join("|");
+            let stamp_path = nd.join(".natives-ok");
+            if fs::read_to_string(&stamp_path)
+                .map(|s| s.trim() == signature)
+                .unwrap_or(false)
+            {
+                return Ok(());
+            }
+
             for nj in &nj_list {
                 if nj.exists() {
                     extract_native_jar(nj, &nd)?;
                 }
             }
+            let _ = fs::write(&stamp_path, signature);
             Ok(())
         })
         .await
@@ -1388,33 +1606,7 @@ pub async fn launch_profile(
     // Add client jar to classpath
     classpath_entries.push(client_jar_path);
 
-    // 5. Download Assets
-    let asset_index_id = vanilla_json
-        .pointer("/assetIndex/id")
-        .and_then(|v| v.as_str())
-        .unwrap_or("legacy")
-        .to_string();
-    let asset_index_url = vanilla_json
-        .pointer("/assetIndex/url")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| "В манифесте отсутствует assetIndex.url".to_string())?;
-
-    let asset_index_path = assets_dir
-        .join("indexes")
-        .join(format!("{asset_index_id}.json"));
-
-    download_file(
-        &client,
-        &DownloadTask {
-            url: asset_index_url.to_string(),
-            path: asset_index_path.clone(),
-            expected_size: vanilla_json
-                .pointer("/assetIndex/size")
-                .and_then(|v| v.as_u64()),
-        },
-    )
-    .await?;
-
+    // 5. Verify & Download Assets (parallel multi-core check)
     let asset_index_text = tokio::fs::read_to_string(&asset_index_path)
         .await
         .map_err(|e| e.to_string())?;
@@ -1423,10 +1615,11 @@ pub async fn launch_profile(
         let asset_index_json: Value =
             serde_json::from_str(&asset_index_text).map_err(|e| e.to_string())?;
 
-        let mut tasks: Vec<DownloadTask> = Vec::new();
+        let mut candidates: Vec<(String, PathBuf, Option<u64>)> = Vec::new();
         let mut seen_hashes: HashSet<String> = HashSet::new();
         if let Some(objects) = asset_index_json.get("objects").and_then(|v| v.as_object()) {
             let objects_dir = assets_dir_clone.join("objects");
+            candidates.reserve(objects.len());
             for obj in objects.values() {
                 let Some(hash) = obj.get("hash").and_then(|v| v.as_str()) else {
                     continue;
@@ -1437,18 +1630,50 @@ pub async fn launch_profile(
                 let prefix = &hash[0..2];
                 let local_path = objects_dir.join(prefix).join(hash);
                 let expected_size = obj.get("size").and_then(|v| v.as_u64());
-                if let Ok(meta) = fs::metadata(&local_path) {
-                    if expected_size.map(|s| meta.len() == s).unwrap_or(meta.len() > 0) {
-                        continue;
-                    }
-                }
-                tasks.push(DownloadTask {
-                    url: format!("{RESOURCES_BASE}/{prefix}/{hash}"),
-                    path: local_path,
-                    expected_size,
-                });
+                candidates.push((format!("{RESOURCES_BASE}/{prefix}/{hash}"), local_path, expected_size));
             }
         }
+
+        let threads = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4)
+            .min(8);
+        let chunk_size = (candidates.len() + threads - 1) / threads.max(1);
+        let mut tasks: Vec<DownloadTask> = Vec::new();
+
+        if chunk_size == 0 {
+            return Ok(tasks);
+        }
+
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = candidates
+                .chunks(chunk_size)
+                .map(|chunk| {
+                    scope.spawn(move || {
+                        let mut miss = Vec::new();
+                        for (url, local_path, expected_size) in chunk {
+                            let ok = fs::metadata(local_path)
+                                .map(|m| expected_size.map(|s| m.len() == s).unwrap_or(m.len() > 0))
+                                .unwrap_or(false);
+                            if !ok {
+                                miss.push(DownloadTask {
+                                    url: url.clone(),
+                                    path: local_path.clone(),
+                                    expected_size: *expected_size,
+                                });
+                            }
+                        }
+                        miss
+                    })
+                })
+                .collect();
+            for h in handles {
+                if let Ok(mut part) = h.join() {
+                    tasks.append(&mut part);
+                }
+            }
+        });
+
         Ok(tasks)
     })
     .await
@@ -1516,7 +1741,7 @@ pub async fn launch_profile(
         natives_dir.to_string_lossy().to_string(),
     );
     vars.insert("launcher_name", "Campfire Launcher".to_string());
-    vars.insert("launcher_version", "1.1.0".to_string());
+    vars.insert("launcher_version", env!("CARGO_PKG_VERSION").to_string());
     vars.insert("classpath", classpath);
     vars.insert("classpath_separator", cp_sep.to_string());
     vars.insert("library_directory", libraries_dir.to_string_lossy().to_string());
@@ -1611,15 +1836,23 @@ pub async fn launch_profile(
         .spawn()
         .map_err(|e| format!("Не удалось запустить Java ({java_bin}): {e}"))?;
 
-    // Update last_played timestamp in cache and on disk once Java process has spawned
-    {
+    // Update last_played timestamp in cache and persist off the async lock
+    let profiles_snapshot = {
         let mut profiles = profiles_state.write().await;
         if let Some(p) = profiles.iter_mut().find(|p| p.id == profile.id) {
             p.last_played = Some(Local::now().to_rfc3339());
-            if let Err(e) = save_profiles(&profiles) {
-                emit_log(&app, "warn", format!("Не удалось сохранить время запуска: {e}"));
-            }
+            Some(profiles.clone())
+        } else {
+            None
         }
+    };
+    if let Some(snapshot) = profiles_snapshot {
+        let app_save = app.clone();
+        tokio::spawn(async move {
+            if let Ok(Err(e)) = tokio::task::spawn_blocking(move || save_profiles(&snapshot)).await {
+                emit_log(&app_save, "warn", format!("Не удалось сохранить время запуска: {e}"));
+            }
+        });
     }
 
     let pid = child.id();

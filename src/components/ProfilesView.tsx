@@ -1,7 +1,9 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertTriangle,
   Check,
   Clock,
+  Coffee,
   Compass,
   Download,
   Flame,
@@ -15,7 +17,12 @@ import {
 } from "lucide-react";
 import { api } from "../api";
 import campfireHeroImg from "../assets/campfire-hero.jpg";
-import type { GameStatusEvent, ModrinthHit, Profile } from "../types";
+import type {
+  GameStatusEvent,
+  JavaRecommendation,
+  ModrinthHit,
+  Profile,
+} from "../types";
 
 interface Props {
   profiles: Profile[];
@@ -70,6 +77,11 @@ function CampfireDiorama({ accent = "#f97316" }: { accent?: string }) {
 
 const TRENDING_CACHE_TTL_MS = 5 * 60 * 1000;
 const trendingCache = new Map<string, { ts: number; hits: ModrinthHit[] }>();
+const profileModsCache = new Map<
+  string,
+  { count: number; projectIds: Set<string> }
+>();
+const javaRecCache = new Map<string, JavaRecommendation>();
 
 export const ProfilesView = memo(function ProfilesView({
   profiles,
@@ -95,6 +107,7 @@ export const ProfilesView = memo(function ProfilesView({
   const [loadingTrending, setLoadingTrending] = useState(false);
   const [installingId, setInstallingId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [javaRec, setJavaRec] = useState<JavaRecommendation | null>(null);
   const confirmTimerRef = useRef<number | null>(null);
   const modsSeqRef = useRef(0);
 
@@ -127,30 +140,70 @@ export const ProfilesView = memo(function ProfilesView({
     };
   }, [activeProfileId]);
 
-  const refreshProfileMods = useCallback(async (profileId: string | null) => {
-    if (!profileId) {
-      setModCount(0);
-      setInstalledProjectIds(new Set());
-      return;
-    }
-    const seq = ++modsSeqRef.current;
-    try {
-      const mods = await api.getInstalledMods(profileId);
-      if (seq !== modsSeqRef.current) return;
-      setModCount(mods.filter((m) => m.enabled).length);
-      setInstalledProjectIds(
-        new Set(mods.map((m) => m.projectId).filter(Boolean) as string[])
-      );
-    } catch {
-      if (seq === modsSeqRef.current) {
+  const refreshProfileMods = useCallback(
+    async (profileId: string | null, bypassCache = false) => {
+      if (!profileId) {
         setModCount(0);
+        setInstalledProjectIds(new Set());
+        return;
       }
-    }
-  }, []);
+      if (!bypassCache) {
+        const cached = profileModsCache.get(profileId);
+        if (cached) {
+          setModCount(cached.count);
+          setInstalledProjectIds(cached.projectIds);
+        }
+      }
+      const seq = ++modsSeqRef.current;
+      try {
+        const mods = await api.getInstalledMods(profileId);
+        if (seq !== modsSeqRef.current) return;
+        const count = mods.filter((m) => m.enabled).length;
+        const projectIds = new Set(
+          mods.map((m) => m.projectId).filter(Boolean) as string[]
+        );
+        profileModsCache.set(profileId, { count, projectIds });
+        setModCount(count);
+        setInstalledProjectIds(projectIds);
+      } catch {
+        if (seq === modsSeqRef.current) {
+          setModCount(0);
+        }
+      }
+    },
+    []
+  );
 
   useEffect(() => {
     refreshProfileMods(activeProfileId);
   }, [activeProfileId, refreshProfileMods]);
+
+  // Show smart Java recommendation badge for the active profile version
+  useEffect(() => {
+    const ver = activeProfile?.mcVersion;
+    if (!ver) {
+      setJavaRec(null);
+      return;
+    }
+    const cached = javaRecCache.get(ver);
+    if (cached) {
+      setJavaRec(cached);
+      return;
+    }
+    let active = true;
+    api
+      .recommendJavaForVersion(ver)
+      .then((rec) => {
+        javaRecCache.set(ver, rec);
+        if (active) setJavaRec(rec);
+      })
+      .catch(() => {
+        if (active) setJavaRec(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeProfile?.mcVersion]);
 
   const isModdable =
     activeProfile?.loader === "fabric" || activeProfile?.loader === "neoforge";
@@ -217,7 +270,7 @@ export const ProfilesView = memo(function ProfilesView({
       } else if (res.installed.length === 1) {
         onToast("success", `Мод «${res.installed[0]}» установлен`);
       }
-      await refreshProfileMods(activeProfile.id);
+      await refreshProfileMods(activeProfile.id, true);
     } catch (e) {
       onToast("error", String(e));
     } finally {
@@ -336,6 +389,31 @@ export const ProfilesView = memo(function ProfilesView({
               <span className="hero-pill">
                 <Package size={12} /> {modCount} модов
               </span>
+            )}
+            {activeProfile.javaPath ? (
+              <span className="hero-pill" title={`Java профиля: ${activeProfile.javaPath}`}>
+                <Coffee size={12} /> Своя Java
+              </span>
+            ) : (
+              javaRec && (
+                <span
+                  className={`hero-pill ${
+                    javaRec.status === "mismatch" || javaRec.status === "missing"
+                      ? "is-warn"
+                      : ""
+                  }`}
+                  title={javaRec.reason}
+                >
+                  {javaRec.status === "mismatch" || javaRec.status === "missing" ? (
+                    <AlertTriangle size={12} />
+                  ) : (
+                    <Coffee size={12} />
+                  )}
+                  {javaRec.selected?.majorVersion
+                    ? `Java ${javaRec.selected.majorVersion}`
+                    : `Нужна Java ${javaRec.requiredMajor}`}
+                </span>
+              )
             )}
           </div>
 

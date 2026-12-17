@@ -76,7 +76,7 @@ export default function App() {
   const [progress, setProgress] = useState<LaunchProgress | null>(null);
   const [logs, setLogs] = useState<GameLogEvent[]>([]);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
-  const [appVersion, setAppVersion] = useState("1.2.0");
+  const [appVersion, setAppVersion] = useState("1.3.0");
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [updateDismissed, setUpdateDismissed] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
@@ -397,6 +397,22 @@ export default function App() {
   );
 
   const handleOpenCreateModal = useCallback(() => setShowCreateModal(true), []);
+  const handleCloseCreateModal = useCallback(() => setShowCreateModal(false), []);
+  const handleProfileCreated = useCallback(
+    (created: Profile) => {
+      setProfiles((prev) => [...prev, created]);
+      setSelectedProfileId(created.id);
+      setShowCreateModal(false);
+      addToast("success", `Сборка «${created.name}» создана`);
+    },
+    [addToast]
+  );
+  const handleCreateError = useCallback(
+    (msg: string) => addToast("error", msg),
+    [addToast]
+  );
+  const handleDismissUpdate = useCallback(() => setUpdateDismissed(true), []);
+  const handleRerunOnboarding = useCallback(() => setForceOnboarding(true), []);
   const handleOpenMods = useCallback((profile: Profile) => {
     setSelectedProfileId(profile.id);
     setTab("mods");
@@ -607,7 +623,7 @@ export default function App() {
               installing={installingUpdate}
               progress={updateProgress}
               onInstall={handleInstallUpdate}
-              onDismiss={() => setUpdateDismissed(true)}
+              onDismiss={handleDismissUpdate}
             />
           )}
 
@@ -655,7 +671,7 @@ export default function App() {
               updateProgress={updateProgress}
               onCheckUpdates={handleCheckUpdates}
               onInstallUpdate={handleInstallUpdate}
-              onRerunOnboarding={() => setForceOnboarding(true)}
+              onRerunOnboarding={handleRerunOnboarding}
               onSave={handleSaveSettings}
               onToast={addToast}
             />
@@ -683,14 +699,10 @@ export default function App() {
 
       {showCreateModal && (
         <CreateProfileModal
-          onClose={() => setShowCreateModal(false)}
-          onCreated={(created) => {
-            setProfiles((prev) => [...prev, created]);
-            setSelectedProfileId(created.id);
-            setShowCreateModal(false);
-            addToast("success", `Сборка «${created.name}» создана`);
-          }}
-          onError={(msg) => addToast("error", msg)}
+          defaultRamMb={settings?.ramMb ?? 4096}
+          onClose={handleCloseCreateModal}
+          onCreated={handleProfileCreated}
+          onError={handleCreateError}
         />
       )}
 

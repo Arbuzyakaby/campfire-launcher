@@ -7,7 +7,10 @@ fn default_window_height() -> u32 {
     720
 }
 fn default_download_concurrency() -> usize {
-    16
+    24
+}
+fn default_auto_select_java() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -52,6 +55,8 @@ pub struct LauncherSettings {
     pub open_console_on_launch: bool,
     #[serde(default)]
     pub onboarding_completed: bool,
+    #[serde(default = "default_auto_select_java")]
+    pub auto_select_java: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -68,6 +73,8 @@ pub struct Profile {
     pub created_at: String,
     pub last_played: Option<String>,
     pub ram_mb: Option<u32>,
+    #[serde(default)]
+    pub java_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -84,6 +91,24 @@ pub struct JavaInfo {
     pub path: String,
     pub version: String,
     pub valid: bool,
+    #[serde(default)]
+    pub major_version: Option<u32>,
+    #[serde(default)]
+    pub vendor: String,
+    #[serde(default)]
+    pub arch: String,
+    #[serde(default)]
+    pub source: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JavaRecommendation {
+    pub mc_version: String,
+    pub required_major: u32,
+    pub selected: Option<JavaInfo>,
+    pub status: String, // "exact" | "compatible" | "mismatch" | "missing"
+    pub reason: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

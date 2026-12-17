@@ -112,7 +112,7 @@ export function OnboardingWizard({
   async function handleRescanJava() {
     setScanningJava(true);
     try {
-      const found = await api.detectJava();
+      const found = await api.detectJava(true);
       setDetectedJavas(found);
       if (found.length > 0) {
         setJavaPath(found[0].path);
