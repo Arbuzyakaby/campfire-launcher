@@ -1,4 +1,5 @@
 use crate::models::{JavaInfo, JavaRecommendation};
+use crate::security::validate_java_binary_path;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -120,6 +121,18 @@ pub fn check_java_with_source(java_path: &str, source_hint: Option<&str>) -> Jav
             vendor: String::new(),
             arch: String::new(),
             source: String::new(),
+        };
+    }
+
+    if let Err(security_err) = validate_java_binary_path(trimmed) {
+        return JavaInfo {
+            path: trimmed.to_string(),
+            version: security_err,
+            valid: false,
+            major_version: None,
+            vendor: String::new(),
+            arch: String::new(),
+            source: detect_source_label(trimmed, source_hint),
         };
     }
 

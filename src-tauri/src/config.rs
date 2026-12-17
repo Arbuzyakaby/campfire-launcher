@@ -76,6 +76,8 @@ pub fn load_settings() -> LauncherSettings {
         open_console_on_launch: false,
         onboarding_completed: false,
         auto_select_java: true,
+        language: "auto".to_string(),
+        strict_hash_verification: true,
     };
     let _ = save_settings(&defaults);
     defaults

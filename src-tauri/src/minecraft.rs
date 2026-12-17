@@ -4,6 +4,10 @@ use crate::models::{
     GameLogEvent, GameStatusEvent, JavaInfo, LaunchProgress, LauncherSettings, LoaderType,
     McVersionSummary, Profile,
 };
+use crate::security::{
+    sanitize_jvm_args, sanitize_username, validate_download_url, validate_java_binary_path,
+    validate_version_id, verify_sha1, MAX_ZIP_ENTRIES, MAX_ZIP_TOTAL_BYTES,
+};
 use chrono::Local;
 use futures::stream::{self, StreamExt};
 use reqwest::Client;
@@ -97,6 +101,7 @@ struct DownloadTask {
     url: String,
     path: PathBuf,
     expected_size: Option<u64>,
+    expected_sha1: Option<String>,
 }
 
 pub fn emit_log(app: &AppHandle, level: &str, line: impl Into<String>) {
@@ -416,6 +421,7 @@ async fn download_file(client: &Client, task: &DownloadTask) -> Result<(), Strin
         } else {
             task.url.clone()
         };
+        validate_download_url(&req_url)?;
         match client.get(&req_url).send().await {
             Ok(resp) if resp.status().is_success() => match resp.bytes().await {
                 Ok(bytes) => {
@@ -426,6 +432,18 @@ async fn download_file(client: &Client, task: &DownloadTask) -> Result<(), Strin
                                 bytes.len(),
                                 expected
                             );
+                            if attempt + 1 < max_attempts {
+                                tokio::time::sleep(std::time::Duration::from_millis(
+                                    300 * (attempt + 1) as u64,
+                                ))
+                                .await;
+                            }
+                            continue;
+                        }
+                    }
+                    if let Some(expected_hash) = task.expected_sha1.as_deref().filter(|s| !s.is_empty()) {
+                        if let Err(hash_err) = verify_sha1(&bytes, expected_hash) {
+                            last_err = format!("Ошибка целостности {req_url}: {hash_err}");
                             if attempt + 1 < max_attempts {
                                 tokio::time::sleep(std::time::Duration::from_millis(
                                     300 * (attempt + 1) as u64,
@@ -611,11 +629,19 @@ fn extract_native_jar(jar_path: &Path, natives_dir: &Path) -> Result<(), String>
     let mut archive = zip::ZipArchive::new(file)
         .map_err(|e| format!("Ошибка чтения zip {}: {e}", jar_path.display()))?;
 
+    if archive.len() > MAX_ZIP_ENTRIES {
+        return Err("Security block: native archive contains too many entries".to_string());
+    }
+
+    let mut total_bytes: u64 = 0;
     for i in 0..archive.len() {
         let mut entry = archive
             .by_index(i)
             .map_err(|e| format!("Ошибка чтения элемента zip: {e}"))?;
-        let name = entry.name().to_string();
+        let Some(enclosed) = entry.enclosed_name() else {
+            return Err("Security block: Zip Slip detected in native archive".to_string());
+        };
+        let name = enclosed.to_string_lossy().replace('\\', "/");
         if entry.is_dir() || name.starts_with("META-INF/") {
             continue;
         }
@@ -627,12 +653,16 @@ fn extract_native_jar(jar_path: &Path, natives_dir: &Path) -> Result<(), String>
         {
             continue;
         }
-        if let Some(file_name) = Path::new(&name).file_name() {
+        if let Some(file_name) = enclosed.file_name() {
             let out_path = natives_dir.join(file_name);
             let mut buf = Vec::new();
             entry
                 .read_to_end(&mut buf)
                 .map_err(|e| format!("Ошибка извлечения {name}: {e}"))?;
+            total_bytes += buf.len() as u64;
+            if total_bytes > MAX_ZIP_TOTAL_BYTES {
+                return Err("Security block: native archive exceeded safety size limit".to_string());
+            }
             fs::write(&out_path, buf)
                 .map_err(|e| format!("Ошибка записи {}: {e}", out_path.display()))?;
         }
@@ -860,6 +890,7 @@ async fn install_and_load_neoforge(
             url: installer_url,
             path: installer_path.clone(),
             expected_size: None,
+            expected_sha1: None,
         },
     )
     .await?;
@@ -890,6 +921,7 @@ async fn install_and_load_neoforge(
                             url: url_str.to_string(),
                             path: local_path,
                             expected_size: artifact.get("size").and_then(|v| v.as_u64()),
+                            expected_sha1: artifact.get("sha1").and_then(|v| v.as_str()).map(|s| s.to_string()),
                         });
                     } else if !local_path.exists() {
                         fallback_libs.push((p_str.to_string(), local_path));
@@ -1108,6 +1140,11 @@ pub async fn launch_profile(
     installed_javas: Vec<JavaInfo>,
 ) -> Result<(), String> {
     let profile_id = profile.id.clone();
+    validate_version_id(&profile.mc_version)?;
+    if let Some(lv) = profile.loader_version.as_deref().filter(|s| !s.is_empty()) {
+        validate_version_id(lv)?;
+    }
+    let verify_hashes = settings.strict_hash_verification;
     emit_status(
         &app,
         Some(profile_id.clone()),
@@ -1287,6 +1324,11 @@ pub async fn launch_profile(
         .ok_or_else(|| "Некорректная ссылка на client.jar".to_string())?
         .to_string();
     let client_size = client_dl.get("size").and_then(|v| v.as_u64());
+    let client_sha1 = if verify_hashes {
+        client_dl.get("sha1").and_then(|v| v.as_str()).map(|s| s.to_string())
+    } else {
+        None
+    };
 
     let asset_index_id = vanilla_json
         .pointer("/assetIndex/id")
@@ -1301,6 +1343,14 @@ pub async fn launch_profile(
     let asset_index_size = vanilla_json
         .pointer("/assetIndex/size")
         .and_then(|v| v.as_u64());
+    let asset_index_sha1 = if verify_hashes {
+        vanilla_json
+            .pointer("/assetIndex/sha1")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+    } else {
+        None
+    };
     let asset_index_path = assets_dir
         .join("indexes")
         .join(format!("{asset_index_id}.json"));
@@ -1311,11 +1361,13 @@ pub async fn launch_profile(
         url: client_url,
         path: client_jar_path.clone(),
         expected_size: client_size,
+        expected_sha1: client_sha1,
     };
     let asset_index_task = DownloadTask {
         url: asset_index_url,
         path: asset_index_path.clone(),
         expected_size: asset_index_size,
+        expected_sha1: asset_index_sha1,
     };
 
     let loader_json: Option<Value> = match profile.loader {
@@ -1463,6 +1515,11 @@ pub async fn launch_profile(
                                     url: url_str.to_string(),
                                     path: local_path,
                                     expected_size: artifact.get("size").and_then(|v| v.as_u64()),
+                                    expected_sha1: if verify_hashes {
+                                        artifact.get("sha1").and_then(|v| v.as_str()).map(|s| s.to_string())
+                                    } else {
+                                        None
+                                    },
                                 });
                             }
                         }
@@ -1484,6 +1541,7 @@ pub async fn launch_profile(
                                 url: full_url,
                                 path: local_path,
                                 expected_size: None,
+                                expected_sha1: None,
                             });
                         }
                     }
@@ -1521,6 +1579,11 @@ pub async fn launch_profile(
                             url: url_str.to_string(),
                             path: local_path,
                             expected_size: artifact.get("size").and_then(|v| v.as_u64()),
+                            expected_sha1: if verify_hashes {
+                                artifact.get("sha1").and_then(|v| v.as_str()).map(|s| s.to_string())
+                            } else {
+                                None
+                            },
                         });
                     }
                 }
@@ -1543,6 +1606,11 @@ pub async fn launch_profile(
                                 url: url_str.to_string(),
                                 path: local_path,
                                 expected_size: clf.get("size").and_then(|v| v.as_u64()),
+                                expected_sha1: if verify_hashes {
+                                    clf.get("sha1").and_then(|v| v.as_str()).map(|s| s.to_string())
+                                } else {
+                                    None
+                                },
                             });
                         }
                     }
@@ -1615,7 +1683,7 @@ pub async fn launch_profile(
         let asset_index_json: Value =
             serde_json::from_str(&asset_index_text).map_err(|e| e.to_string())?;
 
-        let mut candidates: Vec<(String, PathBuf, Option<u64>)> = Vec::new();
+        let mut candidates: Vec<(String, PathBuf, Option<u64>, Option<String>)> = Vec::new();
         let mut seen_hashes: HashSet<String> = HashSet::new();
         if let Some(objects) = asset_index_json.get("objects").and_then(|v| v.as_object()) {
             let objects_dir = assets_dir_clone.join("objects");
@@ -1630,7 +1698,12 @@ pub async fn launch_profile(
                 let prefix = &hash[0..2];
                 let local_path = objects_dir.join(prefix).join(hash);
                 let expected_size = obj.get("size").and_then(|v| v.as_u64());
-                candidates.push((format!("{RESOURCES_BASE}/{prefix}/{hash}"), local_path, expected_size));
+                let expected_sha1 = if verify_hashes {
+                    Some(hash.to_string())
+                } else {
+                    None
+                };
+                candidates.push((format!("{RESOURCES_BASE}/{prefix}/{hash}"), local_path, expected_size, expected_sha1));
             }
         }
 
@@ -1651,7 +1724,7 @@ pub async fn launch_profile(
                 .map(|chunk| {
                     scope.spawn(move || {
                         let mut miss = Vec::new();
-                        for (url, local_path, expected_size) in chunk {
+                        for (url, local_path, expected_size, expected_sha1) in chunk {
                             let ok = fs::metadata(local_path)
                                 .map(|m| expected_size.map(|s| m.len() == s).unwrap_or(m.len() > 0))
                                 .unwrap_or(false);
@@ -1660,6 +1733,7 @@ pub async fn launch_profile(
                                     url: url.clone(),
                                     path: local_path.clone(),
                                     expected_size: *expected_size,
+                                    expected_sha1: expected_sha1.clone(),
                                 });
                             }
                         }
@@ -1706,11 +1780,7 @@ pub async fn launch_profile(
         .collect::<Vec<_>>()
         .join(cp_sep);
 
-    let username = if settings.username.trim().is_empty() {
-        "Player".to_string()
-    } else {
-        settings.username.trim().to_string()
-    };
+    let username = sanitize_username(&settings.username);
 
     let offline_uuid = Uuid::new_v3(
         &Uuid::NAMESPACE_OID,
@@ -1758,9 +1828,18 @@ pub async fn launch_profile(
         "-XX:+UseG1GC".to_string(),
     ];
 
-    for custom_arg in settings.custom_jvm_args.split_whitespace() {
-        jvm_args.push(custom_arg.to_string());
+    let (safe_custom_args, blocked_args) = sanitize_jvm_args(&settings.custom_jvm_args);
+    if !blocked_args.is_empty() {
+        emit_log(
+            &app,
+            "warn",
+            format!(
+                "Security Shield: заблокированы небезопасные JVM-флаги: {}",
+                blocked_args.join(", ")
+            ),
+        );
     }
+    jvm_args.extend(safe_custom_args);
 
     if vanilla_json.pointer("/arguments/jvm").is_some() {
         collect_args(vanilla_json.pointer("/arguments/jvm"), &vars, &mut jvm_args);
@@ -1813,7 +1892,8 @@ pub async fn launch_profile(
         game_args.push(settings.window_height.to_string());
     }
 
-    // 7. Spawn Java process
+    // 7. Validate Java binary & spawn process
+    validate_java_binary_path(&java_bin)?;
     emit_progress(&app, &profile_id, "Запуск Minecraft...", 1, 1);
     emit_log(
         &app,

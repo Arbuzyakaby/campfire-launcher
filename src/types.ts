@@ -15,6 +15,8 @@ export interface LauncherSettings {
   openConsoleOnLaunch: boolean;
   onboardingCompleted: boolean;
   autoSelectJava: boolean;
+  language: "auto" | "en" | "ru";
+  strictHashVerification: boolean;
 }
 
 export interface Profile {
@@ -132,6 +134,37 @@ export interface UpdateInfo {
   assetName: string | null;
   assetSize: number | null;
   installMode: "installer" | "portable";
+  checksumsUrl?: string | null;
+}
+
+export interface SecurityStatus {
+  cspEnabled: boolean;
+  strictHashVerification: boolean;
+  httpsOnlyEnforced: boolean;
+  trustedDomainsCount: number;
+  zipSlipProtection: boolean;
+  jvmArgSanitizer: boolean;
+  javaBinaryValidation: boolean;
+  encodedUpdaterExec: boolean;
+  score: number;
+}
+
+export interface ModAuditEntry {
+  fileName: string;
+  name: string;
+  status: "verified" | "tampered" | "unverified";
+  sha512Short: string;
+  expectedSha512Short: string | null;
+  sizeBytes: number;
+}
+
+export interface ModAuditReport {
+  profileId: string;
+  total: number;
+  verified: number;
+  unverified: number;
+  tampered: number;
+  entries: ModAuditEntry[];
 }
 
 export interface UpdateProgress {

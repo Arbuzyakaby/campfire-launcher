@@ -24,6 +24,7 @@ import { OnboardingWizard } from "./components/OnboardingWizard";
 import { ProfilesView } from "./components/ProfilesView";
 import { SettingsView } from "./components/SettingsView";
 import { UpdateBanner } from "./components/UpdateBanner";
+import { createTranslator, I18nContext, resolveLanguage } from "./i18n";
 import type {
   GameLogEvent,
   GameStatusEvent,
@@ -35,25 +36,6 @@ import type {
   UpdateInfo,
   UpdateProgress,
 } from "./types";
-
-const TAB_TITLES: Record<TabId, { title: string; subtitle: string }> = {
-  profiles: {
-    title: "Сборки",
-    subtitle: "Управление профилями и быстрый запуск Minecraft",
-  },
-  mods: {
-    title: "Моды Modrinth",
-    subtitle: "Поиск, автоустановка зависимостей и управление .jar",
-  },
-  console: {
-    title: "Консоль",
-    subtitle: "Поток логов загрузки и игрового процесса",
-  },
-  settings: {
-    title: "Настройки",
-    subtitle: "Память, экран, Java, загрузка и оформление",
-  },
-};
 
 export default function App() {
   const [tab, setTab] = useState<TabId>("profiles");
@@ -76,7 +58,7 @@ export default function App() {
   const [progress, setProgress] = useState<LaunchProgress | null>(null);
   const [logs, setLogs] = useState<GameLogEvent[]>([]);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
-  const [appVersion, setAppVersion] = useState("1.3.1");
+  const [appVersion, setAppVersion] = useState("1.4.0");
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [updateDismissed, setUpdateDismissed] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
@@ -180,7 +162,11 @@ export default function App() {
       percent: 0,
     });
     try {
-      await api.installUpdate(updateInfo.downloadUrl, updateInfo.assetName);
+      await api.installUpdate(
+        updateInfo.downloadUrl,
+        updateInfo.assetName,
+        updateInfo.checksumsUrl
+      );
     } catch (e) {
       setInstallingUpdate(false);
       setUpdateProgress(null);
@@ -476,9 +462,29 @@ export default function App() {
     updateInfo?.hasUpdate && !updateDismissed && !showOnboarding
   );
 
-  const headerMeta = TAB_TITLES[tab];
+  const lang = useMemo(
+    () => resolveLanguage(settings?.language),
+    [settings?.language]
+  );
+  const t = useMemo(() => createTranslator(lang), [lang]);
+  const i18nValue = useMemo(() => ({ lang, t }), [lang, t]);
+
+  useEffect(() => {
+    document.documentElement.lang = lang;
+  }, [lang]);
+
+  const headerMeta = useMemo(() => {
+    const map: Record<TabId, { title: string; subtitle: string }> = {
+      profiles: { title: t("nav.profiles"), subtitle: t("tab.profiles.sub") },
+      mods: { title: t("nav.mods"), subtitle: t("tab.mods.sub") },
+      console: { title: t("nav.console"), subtitle: t("tab.console.sub") },
+      settings: { title: t("nav.settings"), subtitle: t("tab.settings.sub") },
+    };
+    return map[tab];
+  }, [tab, t]);
 
   return (
+    <I18nContext.Provider value={i18nValue}>
     <div className="app-shell">
       <aside className="sidebar">
         <div className="brand">
@@ -497,7 +503,7 @@ export default function App() {
             onClick={() => setTab("profiles")}
           >
             <Layers size={17} />
-            Сборки
+            {t("nav.profiles")}
             <span className="nav-badge">{profiles.length}</span>
           </button>
 
@@ -506,7 +512,7 @@ export default function App() {
             onClick={() => setTab("mods")}
           >
             <Package size={17} />
-            Моды Modrinth
+            {t("nav.mods")}
           </button>
 
           <button
@@ -514,7 +520,7 @@ export default function App() {
             onClick={() => setTab("console")}
           >
             <Terminal size={17} />
-            Консоль
+            {t("nav.console")}
             {logs.length > 0 && (
               <span className="nav-badge">{logs.length}</span>
             )}
@@ -525,7 +531,7 @@ export default function App() {
             onClick={() => setTab("settings")}
           >
             <Settings size={17} />
-            Настройки
+            {t("nav.settings")}
           </button>
         </nav>
 
@@ -535,7 +541,7 @@ export default function App() {
               {(usernameDraft.trim() || "P").slice(0, 1).toUpperCase()}
             </div>
             <div className="player-info">
-              <div className="player-label">Офлайн-ник</div>
+              <div className="player-label">{t("sidebar.offlineNick")}</div>
               <input
                 className="player-input"
                 value={usernameDraft}
@@ -562,16 +568,16 @@ export default function App() {
                 toggleTheme();
               }
             }}
-            aria-label="Переключить тему оформления"
+            aria-label="Toggle theme"
           >
             <div className="theme-pill-slider" />
             <span className={`theme-pill-opt ${theme === "dark" ? "is-active" : ""}`}>
               <Moon size={13} />
-              Тёмная
+              {t("sidebar.dark")}
             </span>
             <span className={`theme-pill-opt ${theme === "light" ? "is-active" : ""}`}>
               <Sun size={13} />
-              Светлая
+              {t("sidebar.light")}
             </span>
           </div>
         </div>
@@ -589,21 +595,14 @@ export default function App() {
           <div className="topbar-actions">
             <button
               className="btn btn-secondary topbar-btn"
-              title={
-                tab === "mods" && activeProfile
-                  ? "Открыть папку mods сборки"
-                  : tab === "profiles" && activeProfile
-                  ? "Открыть папку выбранной сборки"
-                  : "Открыть папку данных лаунчера"
-              }
               onClick={handleHeaderOpenFolder}
             >
               <FolderOpen size={15} />
               {tab === "mods" && activeProfile
-                ? "Папка mods"
+                ? t("topbar.modsFolder")
                 : tab === "profiles" && activeProfile
-                ? "Папка сборки"
-                : "Папка данных"}
+                ? t("topbar.instanceFolder")
+                : t("topbar.dataFolder")}
             </button>
 
             <button
@@ -611,7 +610,7 @@ export default function App() {
               onClick={() => setShowCreateModal(true)}
             >
               <Plus size={15} />
-              Новая сборка
+              {t("topbar.newProfile")}
             </button>
           </div>
         </header>
@@ -665,6 +664,7 @@ export default function App() {
             <SettingsView
               settings={settings}
               appVersion={appVersion}
+              activeProfileId={activeProfile?.id ?? null}
               updateInfo={updateInfo}
               checkingUpdate={checkingUpdate}
               installingUpdate={installingUpdate}
@@ -732,5 +732,6 @@ export default function App() {
         ))}
       </div>
     </div>
+    </I18nContext.Provider>
   );
 }

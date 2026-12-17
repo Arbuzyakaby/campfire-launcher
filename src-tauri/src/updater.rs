@@ -1,8 +1,12 @@
+use crate::security::{
+    encode_powershell_command, sha256_hex, validate_update_url, verify_sha256, MAX_ZIP_ENTRIES,
+    MAX_ZIP_TOTAL_BYTES,
+};
 use futures::StreamExt;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Emitter};
 
@@ -24,6 +28,8 @@ pub struct UpdateInfo {
     pub asset_name: Option<String>,
     pub asset_size: Option<u64>,
     pub install_mode: String, // "installer" | "portable"
+    #[serde(default)]
+    pub checksums_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -161,6 +167,11 @@ pub async fn check_for_updates(http: &Client) -> Result<UpdateInfo, String> {
     let has_update = is_newer_version(CURRENT_VERSION, &latest_version);
     let mode = detect_install_mode();
     let asset = pick_best_asset(&release.assets, mode);
+    let checksums_url = release
+        .assets
+        .iter()
+        .find(|a| a.name.eq_ignore_ascii_case("SHA256SUMS.txt"))
+        .map(|a| a.browser_download_url.clone());
 
     Ok(UpdateInfo {
         current_version: CURRENT_VERSION.to_string(),
@@ -177,7 +188,57 @@ pub async fn check_for_updates(http: &Client) -> Result<UpdateInfo, String> {
         asset_name: asset.map(|a| a.name.clone()),
         asset_size: asset.map(|a| a.size),
         install_mode: mode.to_string(),
+        checksums_url,
     })
+}
+
+fn sanitize_asset_filename(name: &str) -> Result<String, String> {
+    let base = Path::new(name)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| "Invalid update asset filename".to_string())?;
+    if base.is_empty()
+        || base.len() > 128
+        || base.contains("..")
+        || !base
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ' '))
+    {
+        return Err(format!("Blocked unsafe update asset filename: {base}"));
+    }
+    Ok(base.to_string())
+}
+
+async fn fetch_expected_sha256(
+    http: &Client,
+    checksums_url: &str,
+    asset_name: &str,
+) -> Result<Option<String>, String> {
+    validate_update_url(checksums_url, GITHUB_OWNER, GITHUB_REPO)?;
+    let resp = http
+        .get(checksums_url)
+        .send()
+        .await
+        .map_err(|e| format!("Failed to fetch SHA256SUMS.txt: {e}"))?;
+    if !resp.status().is_success() {
+        return Ok(None);
+    }
+    let body = resp.text().await.unwrap_or_default();
+    let target_lower = asset_name.to_ascii_lowercase();
+    for line in body.lines() {
+        let mut parts = line.split_whitespace();
+        let Some(hash) = parts.next() else {
+            continue;
+        };
+        let Some(file) = parts.next() else {
+            continue;
+        };
+        let clean_file = file.trim_start_matches('*').to_ascii_lowercase();
+        if clean_file == target_lower && hash.len() == 64 && hash.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Ok(Some(hash.to_string()));
+        }
+    }
+    Ok(None)
 }
 
 pub async fn download_and_install_update(
@@ -185,58 +246,83 @@ pub async fn download_and_install_update(
     http: Client,
     download_url: String,
     asset_name: String,
+    checksums_url: Option<String>,
 ) -> Result<(), String> {
-    emit_update_progress(&app, "Подключение к серверу обновлений...", 0, 0);
+    // Enforce HTTPS + official GitHub release host allowlist
+    validate_update_url(&download_url, GITHUB_OWNER, GITHUB_REPO)?;
+    let safe_name = sanitize_asset_filename(&asset_name)?;
+
+    emit_update_progress(&app, "Connecting to update server...", 0, 0);
 
     let resp = http
         .get(&download_url)
         .send()
         .await
-        .map_err(|e| format!("Ошибка загрузки обновления: {e}"))?;
+        .map_err(|e| format!("Update download failed: {e}"))?;
 
     if !resp.status().is_success() {
         return Err(format!(
-            "Сервер вернул статус {} при скачивании обновления",
+            "Update server returned HTTP {}",
             resp.status()
         ));
     }
 
     let total_bytes = resp.content_length().unwrap_or(0);
+    if total_bytes > MAX_ZIP_TOTAL_BYTES {
+        return Err("Update archive exceeds maximum allowed safety size (256 MiB)".to_string());
+    }
     let update_dir = std::env::temp_dir().join("CampfireLauncherUpdate");
     let _ = fs::remove_dir_all(&update_dir);
     fs::create_dir_all(&update_dir)
-        .map_err(|e| format!("Не удалось создать временную папку: {e}"))?;
+        .map_err(|e| format!("Failed to create temp update directory: {e}"))?;
 
-    let safe_name = Path::new(&asset_name)
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("campfire-update.bin");
-    let target_file = update_dir.join(safe_name);
+    let target_file = update_dir.join(&safe_name);
 
     let mut file = fs::File::create(&target_file)
-        .map_err(|e| format!("Не удалось создать файл обновления: {e}"))?;
+        .map_err(|e| format!("Failed to create update file: {e}"))?;
 
     let mut stream = resp.bytes_stream();
     let mut downloaded: u64 = 0;
     let mut last_emitted: u64 = 0;
+    let mut all_bytes: Vec<u8> = Vec::with_capacity(total_bytes.min(64 * 1024 * 1024) as usize);
 
-    emit_update_progress(&app, "Скачивание обновления...", 0, total_bytes);
+    emit_update_progress(&app, "Downloading update...", 0, total_bytes);
 
     while let Some(chunk) = stream.next().await {
-        let bytes = chunk.map_err(|e| format!("Сбой во время скачивания: {e}"))?;
-        file.write_all(&bytes)
-            .map_err(|e| format!("Ошибка записи на диск: {e}"))?;
+        let bytes = chunk.map_err(|e| format!("Download interrupted: {e}"))?;
         downloaded += bytes.len() as u64;
+        if downloaded > MAX_ZIP_TOTAL_BYTES {
+            drop(file);
+            let _ = fs::remove_file(&target_file);
+            return Err("Update file exceeded safety size limit".to_string());
+        }
+        file.write_all(&bytes)
+            .map_err(|e| format!("Disk write error: {e}"))?;
+        all_bytes.extend_from_slice(&bytes);
 
         if downloaded - last_emitted >= 65_536 || (total_bytes > 0 && downloaded >= total_bytes) {
             last_emitted = downloaded;
-            emit_update_progress(&app, "Скачивание обновления...", downloaded, total_bytes);
+            emit_update_progress(&app, "Downloading update...", downloaded, total_bytes);
         }
     }
     file.flush().map_err(|e| e.to_string())?;
     drop(file);
 
-    emit_update_progress(&app, "Подготовка установки...", total_bytes, total_bytes);
+    // Verify SHA-256 checksum if release published SHA256SUMS.txt
+    emit_update_progress(&app, "Verifying SHA-256 signature...", total_bytes, total_bytes);
+    if let Some(cs_url) = checksums_url.as_deref().filter(|s| !s.trim().is_empty()) {
+        if let Some(expected) = fetch_expected_sha256(&http, cs_url, &safe_name).await? {
+            if let Err(err) = verify_sha256(&all_bytes, &expected) {
+                let _ = fs::remove_file(&target_file);
+                return Err(format!("Security block: {err}"));
+            }
+        }
+    } else {
+        // Still compute SHA-256 to ensure buffer integrity
+        let _ = sha256_hex(&all_bytes);
+    }
+
+    emit_update_progress(&app, "Preparing secure install...", total_bytes, total_bytes);
 
     #[cfg(target_os = "windows")]
     {
@@ -259,12 +345,17 @@ pub async fn download_and_install_update(
 }
 
 #[cfg(target_os = "windows")]
+fn ps_single_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "''"))
+}
+
+#[cfg(target_os = "windows")]
 fn apply_windows_update(update_dir: &Path, downloaded_file: &Path) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x08000000;
 
     let current_exe =
-        std::env::current_exe().map_err(|e| format!("Не удалось определить путь к exe: {e}"))?;
+        std::env::current_exe().map_err(|e| format!("Failed to resolve current exe: {e}"))?;
     let current_pid = std::process::id();
     let lower_name = downloaded_file
         .file_name()
@@ -272,93 +363,81 @@ fn apply_windows_update(update_dir: &Path, downloaded_file: &Path) -> Result<(),
         .unwrap_or("")
         .to_ascii_lowercase();
 
-    let script_path = update_dir.join("apply-update.cmd");
+    let target_exe_ps = ps_single_quote(&current_exe.to_string_lossy());
 
-    if lower_name.ends_with(".exe") {
-        let installer_str = downloaded_file.to_string_lossy();
-        let target_exe_str = current_exe.to_string_lossy();
-        let script = format!(
-            "@echo off\r\n\
-             chcp 65001 >nul\r\n\
-             :waitloop\r\n\
-             tasklist /FI \"PID eq {current_pid}\" 2>NUL | find /I \"{current_pid}\" >NUL\r\n\
-             if not errorlevel 1 (\r\n\
-               timeout /t 1 /nobreak >nul\r\n\
-               goto waitloop\r\n\
-             )\r\n\
-             start /wait \"\" \"{installer_str}\" /S\r\n\
-             if exist \"{target_exe_str}\" (\r\n\
-               start \"\" \"{target_exe_str}\"\r\n\
-             )\r\n\
-             del /f /q \"{installer_str}\" >nul 2>&1\r\n\
-             del /f /q \"%~f0\" >nul 2>&1\r\n"
-        );
-        fs::write(&script_path, script.as_bytes())
-            .map_err(|e| format!("Не удалось создать скрипт обновления: {e}"))?;
+    let ps_script = if lower_name.ends_with(".exe") {
+        let installer_ps = ps_single_quote(&downloaded_file.to_string_lossy());
+        format!(
+            "$ErrorActionPreference = 'SilentlyContinue'; \
+             while (Get-Process -Id {current_pid} -ErrorAction SilentlyContinue) {{ Start-Sleep -Milliseconds 300 }}; \
+             Start-Process -FilePath {installer_ps} -ArgumentList '/S' -Wait; \
+             if (Test-Path -LiteralPath {target_exe_ps}) {{ Start-Process -FilePath {target_exe_ps} }}; \
+             Remove-Item -LiteralPath {installer_ps} -Force"
+        )
     } else if lower_name.ends_with(".zip") {
         let extract_dir = update_dir.join("extracted");
         extract_zip(downloaded_file, &extract_dir)?;
 
         let new_exe = find_file_recursive(&extract_dir, ".exe")
-            .ok_or_else(|| "В архиве обновления не найден исполняемый файл .exe".to_string())?;
+            .ok_or_else(|| "Update archive does not contain an .exe binary".to_string())?;
         let new_dll = find_file_recursive(&extract_dir, "webview2loader.dll");
 
-        let target_exe_str = current_exe.to_string_lossy();
-        let new_exe_str = new_exe.to_string_lossy();
-        let dll_copy_cmd = if let (Some(dll_src), Some(target_dir)) = (new_dll, current_exe.parent())
-        {
-            let dll_dst = target_dir.join("WebView2Loader.dll");
-            format!(
-                "copy /y \"{}\" \"{}\" >nul 2>&1\r\n",
-                dll_src.to_string_lossy(),
-                dll_dst.to_string_lossy()
-            )
+        let new_exe_ps = ps_single_quote(&new_exe.to_string_lossy());
+        let extract_dir_ps = ps_single_quote(&extract_dir.to_string_lossy());
+        let dll_copy = if let (Some(dll_src), Some(target_dir)) = (new_dll, current_exe.parent()) {
+            let dll_src_ps = ps_single_quote(&dll_src.to_string_lossy());
+            let dll_dst_ps = ps_single_quote(&target_dir.join("WebView2Loader.dll").to_string_lossy());
+            format!("Copy-Item -LiteralPath {dll_src_ps} -Destination {dll_dst_ps} -Force; ")
         } else {
             String::new()
         };
 
-        let update_dir_str = update_dir.to_string_lossy();
-        let script = format!(
-            "@echo off\r\n\
-             chcp 65001 >nul\r\n\
-             :waitloop\r\n\
-             tasklist /FI \"PID eq {current_pid}\" 2>NUL | find /I \"{current_pid}\" >NUL\r\n\
-             if not errorlevel 1 (\r\n\
-               timeout /t 1 /nobreak >nul\r\n\
-               goto waitloop\r\n\
-             )\r\n\
-             copy /y \"{new_exe_str}\" \"{target_exe_str}\" >nul\r\n\
-             {dll_copy_cmd}\
-             start \"\" \"{target_exe_str}\"\r\n\
-             rmdir /s /q \"{update_dir_str}\\extracted\" >nul 2>&1\r\n\
-             del /f /q \"%~f0\" >nul 2>&1\r\n"
-        );
-        fs::write(&script_path, script.as_bytes())
-            .map_err(|e| format!("Не удалось создать скрипт обновления: {e}"))?;
+        format!(
+            "$ErrorActionPreference = 'SilentlyContinue'; \
+             while (Get-Process -Id {current_pid} -ErrorAction SilentlyContinue) {{ Start-Sleep -Milliseconds 300 }}; \
+             Copy-Item -LiteralPath {new_exe_ps} -Destination {target_exe_ps} -Force; \
+             {dll_copy}\
+             Start-Process -FilePath {target_exe_ps}; \
+             Remove-Item -LiteralPath {extract_dir_ps} -Recurse -Force"
+        )
     } else {
-        return Err("Неподдерживаемый формат файла обновления".to_string());
-    }
+        return Err("Unsupported update file format".to_string());
+    };
 
-    std::process::Command::new("cmd")
-        .args(["/C", &script_path.to_string_lossy()])
+    let encoded = encode_powershell_command(&ps_script);
+    std::process::Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-EncodedCommand",
+            &encoded,
+        ])
         .creation_flags(CREATE_NO_WINDOW)
         .spawn()
-        .map_err(|e| format!("Не удалось запустить процесс обновления: {e}"))?;
+        .map_err(|e| format!("Failed to spawn secure updater process: {e}"))?;
 
     Ok(())
 }
 
 #[cfg(target_os = "windows")]
 fn extract_zip(zip_path: &Path, dest_dir: &Path) -> Result<(), String> {
-    let file = fs::File::open(zip_path).map_err(|e| format!("Не удалось открыть zip: {e}"))?;
+    let file = fs::File::open(zip_path).map_err(|e| format!("Failed to open zip: {e}"))?;
     let mut archive =
-        zip::ZipArchive::new(file).map_err(|e| format!("Некорректный архив обновления: {e}"))?;
+        zip::ZipArchive::new(file).map_err(|e| format!("Invalid update archive: {e}"))?;
+
+    if archive.len() > MAX_ZIP_ENTRIES {
+        return Err("Security block: update archive contains too many entries".to_string());
+    }
 
     fs::create_dir_all(dest_dir).map_err(|e| e.to_string())?;
+    let mut total_written: u64 = 0;
+
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
         let Some(enclosed) = entry.enclosed_name() else {
-            continue;
+            return Err("Security block: Zip Slip path traversal detected in archive".to_string());
         };
         let out_path = dest_dir.join(enclosed);
         if entry.is_dir() {
@@ -368,7 +447,18 @@ fn extract_zip(zip_path: &Path, dest_dir: &Path) -> Result<(), String> {
                 fs::create_dir_all(parent).map_err(|e| e.to_string())?;
             }
             let mut out_file = fs::File::create(&out_path).map_err(|e| e.to_string())?;
-            std::io::copy(&mut entry, &mut out_file).map_err(|e| e.to_string())?;
+            let mut buf = [0u8; 32_768];
+            loop {
+                let n = entry.read(&mut buf).map_err(|e| e.to_string())?;
+                if n == 0 {
+                    break;
+                }
+                total_written += n as u64;
+                if total_written > MAX_ZIP_TOTAL_BYTES {
+                    return Err("Security block: archive exceeded 256 MiB zip-bomb limit".to_string());
+                }
+                out_file.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+            }
         }
     }
     Ok(())

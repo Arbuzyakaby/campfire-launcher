@@ -9,6 +9,7 @@ import {
   X,
 } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { useI18n } from "../i18n";
 import type { UpdateInfo, UpdateProgress } from "../types";
 
 interface Props {
@@ -33,6 +34,7 @@ export const UpdateBanner = memo(function UpdateBanner({
   onInstall,
   onDismiss,
 }: Props) {
+  const { t } = useI18n();
   const [showNotes, setShowNotes] = useState(false);
 
   const percent = progress ? Math.round(progress.percent) : 0;
@@ -48,7 +50,7 @@ export const UpdateBanner = memo(function UpdateBanner({
         <div className="update-banner-copy">
           <div className="update-banner-title-row">
             <span className="update-banner-title">
-              Доступно обновление v{updateInfo.latestVersion}
+              {t("update.available")} v{updateInfo.latestVersion}
             </span>
             <span className="update-version-badge">
               v{updateInfo.currentVersion} → v{updateInfo.latestVersion}
@@ -61,8 +63,8 @@ export const UpdateBanner = memo(function UpdateBanner({
           </div>
           <div className="update-banner-sub">
             {installing
-              ? progress?.stage ?? "Загрузка обновления..."
-              : "Обновись прямо внутри лаунчера — скачивать .exe вручную больше не нужно."}
+              ? progress?.stage ?? t("launch.preparing")
+              : t("update.sub")}
           </div>
         </div>
 
@@ -73,7 +75,7 @@ export const UpdateBanner = memo(function UpdateBanner({
               className="btn btn-ghost update-notes-btn"
               onClick={() => setShowNotes((v) => !v)}
             >
-              Что нового
+              {t("update.whatsNew")}
               {showNotes ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
             </button>
           )}
@@ -91,7 +93,7 @@ export const UpdateBanner = memo(function UpdateBanner({
               ) : (
                 <Download size={14} />
               )}
-              {installing ? `${percent}%` : "Обновить и перезапустить"}
+              {installing ? `${percent}%` : t("update.installBtn")}
             </button>
           ) : (
             <button
@@ -101,7 +103,7 @@ export const UpdateBanner = memo(function UpdateBanner({
               onClick={() => openUrl(updateInfo.releaseUrl).catch(() => {})}
             >
               <ExternalLink size={14} />
-              Открыть релиз
+              {t("update.openRelease")}
             </button>
           )}
 

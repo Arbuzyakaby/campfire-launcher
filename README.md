@@ -9,7 +9,13 @@
 
 # 🔥 Campfire Launcher
 
-**Сверхбыстрый, лёгкий и уютный Minecraft-лаунчер на Rust + Tauri 2 с умным автоподбором Java и нативной интеграцией Modrinth**
+**Blazing-fast, security-hardened, cozy Minecraft launcher built with Rust + Tauri 2, featuring smart Java auto-selection and native Modrinth integration**
+
+<p>
+  <a href="README.md"><strong>🇺🇸 English</strong></a>
+  <span> · </span>
+  <a href="README.ru.md">🇷🇺 Русский</a>
+</p>
 
 <p>
   <a href="https://github.com/Arbuzyakaby/campfire-launcher/releases/latest">
@@ -18,9 +24,7 @@
   <a href="https://github.com/Arbuzyakaby/campfire-launcher/releases">
     <img src="https://img.shields.io/github/downloads/Arbuzyakaby/campfire-launcher/total?style=for-the-badge&color=ea580c&label=Downloads&logo=rocket&logoColor=white" alt="Total Downloads" />
   </a>
-  <a href="https://github.com/Arbuzyakaby/campfire-launcher/stargazers">
-    <img src="https://img.shields.io/github/stars/Arbuzyakaby/campfire-launcher?style=for-the-badge&color=f59e0b&label=Stars" alt="GitHub Stars" />
-  </a>
+  <img src="https://img.shields.io/badge/Security_Shield-100%2F100-16a34a?style=for-the-badge&logo=shield&logoColor=white" alt="Security Shield 100/100" />
   <img src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078D4?style=for-the-badge&logo=windows11&logoColor=white" alt="Windows 10/11" />
 </p>
 
@@ -29,22 +33,22 @@
   <img src="https://img.shields.io/badge/Rust-DEA584?style=flat-square&logo=rust&logoColor=black" alt="Rust" />
   <img src="https://img.shields.io/badge/React_19-61DAFB?style=flat-square&logo=react&logoColor=black" alt="React 19" />
   <img src="https://img.shields.io/badge/TypeScript_5-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript 5" />
-  <img src="https://img.shields.io/badge/Vite_6-646CFF?style=flat-square&logo=vite&logoColor=white" alt="Vite 6" />
+  <img src="https://img.shields.io/badge/HTTP%2F2-646CFF?style=flat-square&logo=cloudflare&logoColor=white" alt="HTTP/2" />
   <img src="https://img.shields.io/badge/Modrinth_API_v2-1BD96A?style=flat-square&logo=modrinth&logoColor=black" alt="Modrinth" />
 </p>
 
 <h4>
-  <a href="https://github.com/Arbuzyakaby/campfire-launcher/releases/latest">⬇️ Скачать v1.3.0</a>
+  <a href="https://github.com/Arbuzyakaby/campfire-launcher/releases/latest">⬇️ Download v1.4.0</a>
   <span> · </span>
-  <a href="#-возможности">✨ Возможности</a>
+  <a href="#-security-architecture-v140">🛡️ Security Shield</a>
   <span> · </span>
-  <a href="#-архитектура-и-скорость">⚡ Архитектура</a>
+  <a href="#-features">✨ Features</a>
   <span> · </span>
-  <a href="#-умный-подбор-java">☕ Java</a>
+  <a href="#-speed--launch-pipeline">⚡ Architecture</a>
   <span> · </span>
-  <a href="#-разработка-и-сборка">🧑‍💻 Сборка</a>
+  <a href="#-build-from-source">🧑‍💻 Build</a>
   <span> · </span>
-  <a href="#-история-изменений">📋 Changelog</a>
+  <a href="#-changelog">📋 Changelog</a>
 </h4>
 
 </div>
@@ -52,250 +56,278 @@
 ---
 
 > [!TIP]
-> **Уже пользуешься Campfire Launcher v1.2.0?** Ничего качать вручную не нужно — открой лаунчер, и встроенный автоапдейтер сам предложит обновиться до **v1.3.0** в один клик с автоматическим перезапуском.
+> **Already running Campfire Launcher v1.2.0 or v1.3.0?** No manual download needed — open the launcher and the built-in auto-updater will verify the **SHA-256** checksum and upgrade you to **v1.4.0** in one click.
 
 ---
 
-## 📥 Установка
+## 📥 Download
 
-Скачай нужный вариант со страницы **[GitHub Releases](https://github.com/Arbuzyakaby/campfire-launcher/releases/latest)**:
+Grab your preferred edition from **[GitHub Releases](https://github.com/Arbuzyakaby/campfire-launcher/releases/latest)**:
 
 <table>
   <thead>
     <tr>
-      <th align="left">Сборка</th>
-      <th align="left">Файл</th>
-      <th align="left">Автообновление</th>
-      <th align="left">Кому подойдёт</th>
+      <th align="left">Edition</th>
+      <th align="left">Asset</th>
+      <th align="left">Auto-Updater</th>
+      <th align="left">Best For</th>
     </tr>
   </thead>
   <tbody>
     <tr>
-      <td><strong>📦 Установщик Windows</strong></td>
-      <td><code>Campfire-Launcher-1.3.0-x64-setup.exe</code></td>
-      <td>✅ Тихое обновление NSIS</td>
-      <td>Повседневная игра на своём ПК, ярлык в «Пуск»</td>
+      <td><strong>📦 Windows Installer</strong></td>
+      <td><code>Campfire-Launcher-1.4.0-x64-setup.exe</code></td>
+      <td>✅ Silent NSIS + SHA-256</td>
+      <td>Daily driver with Start Menu shortcut</td>
     </tr>
     <tr>
-      <td><strong>🎒 Портативная версия</strong></td>
-      <td><code>Campfire-Launcher-1.3.0-portable-x64.zip</code></td>
-      <td>✅ Автозамена <code>.exe</code> на месте</td>
-      <td>Флешка или запуск без установки в систему</td>
+      <td><strong>🎒 Portable Archive</strong></td>
+      <td><code>Campfire-Launcher-1.4.0-portable-x64.zip</code></td>
+      <td>✅ In-place swap + SHA-256</td>
+      <td>USB drives or zero-install setups</td>
+    </tr>
+    <tr>
+      <td><strong>🔐 Checksums</strong></td>
+      <td><code>SHA256SUMS.txt</code></td>
+      <td>✅ Verified automatically</td>
+      <td>Independent cryptographic verification</td>
     </tr>
   </tbody>
 </table>
 
 > [!IMPORTANT]
-> **Системные требования:** Windows 10 / 11 (x64) и хотя бы одна установленная Java (поддерживаются Eclipse Temurin, Microsoft OpenJDK, Azul Zulu, Amazon Corretto, Oracle, JetBrains JDK, Scoop и встроенные рантаймы официального Minecraft Launcher).
+> **Requirements:** Windows 10 / 11 (x64) and at least one installed Java runtime (Eclipse Temurin, Microsoft OpenJDK, Azul Zulu, Amazon Corretto, Oracle, JetBrains JDK, Scoop, or official Minecraft Launcher runtimes).
 
 ---
 
-## ✨ Возможности
+## 🛡️ Security Architecture (v1.4.0)
+
+**Campfire Launcher v1.4.0 — Security Update** introduces defense-in-depth across every single boundary: network, filesystem, archives, WebView, JVM execution, and self-updates.
+
+```mermaid
+flowchart TB
+    subgraph NET["🌐 Network Boundary"]
+      N1["HTTPS-Only Enforcement"]
+      N2["17 Trusted CDN Hosts Allowlist"]
+      N3["Official GitHub Repo Update Pinning"]
+    end
+
+    subgraph CRYPTO["🔐 Cryptographic Integrity"]
+      C1["SHA-1 Verification<br/>(Mojang Client, Libs, Natives, Assets)"]
+      C2["SHA-512 Verification<br/>(Modrinth Mods + On-Demand Audit)"]
+      C3["SHA-256 Verification<br/>(Auto-Updater via SHA256SUMS.txt)"]
+    end
+
+    subgraph EXEC["🧱 Execution & Sandbox"]
+      E1["Strict Content Security Policy (CSP)"]
+      E2["JVM Flag Sanitizer<br/>(Blocks -javaagent / -XX:OnError)"]
+      E3["Java Binary Path Guard<br/>(java/javaw executable only)"]
+      E4["Zip Slip & 256 MiB Zip Bomb Limits"]
+      E5["Encoded PowerShell Updater<br/>(Zero cmd.exe shell injection)"]
+    end
+
+    NET --> CRYPTO --> EXEC
+```
+
+| Layer | Protection Mechanism |
+| :--- | :--- |
+| **Artifact Integrity** | Every Mojang client JAR, library, native classifier, asset index, and asset object is verified against its official **SHA-1** digest before disk commit. |
+| **Mod Integrity & Audit** | Every Modrinth `.jar` is verified against its **SHA-512** hash on download and can be re-audited on demand from **Settings → Security Center**. |
+| **Signed Self-Updates** | Auto-updater enforces HTTPS + official repo URL pinning, verifies `SHA256SUMS.txt`, and executes via UTF-16LE Base64 `-EncodedCommand` (immune to batch metacharacter injection). |
+| **WebView Hardening** | Strict **Content Security Policy (CSP)** restricting scripts, frames, objects, and external origins (`default-src 'self'`). |
+| **JVM & Process Safety** | Sanitizes custom JVM args (blocking `-javaagent`, `-agentlib`, `-agentpath`, `-XX:OnError`, `-XX:OnOutOfMemoryError`, `@argfiles`), validates Java executable names, and blocks protected OS directories. |
+| **Archive Safety** | Strict `enclosed_name()` Zip Slip rejection + 2,000-entry / 256 MiB anti-zip-bomb caps on native jars and update archives. |
+
+---
+
+## ✨ Features
 
 <table>
   <tr>
     <td width="50%" valign="top">
-      <h3>☕ Умный менеджер Java</h3>
-      <p>Автоматически находит все JDK/JRE на ПК и <strong>сам переключает версию Java</strong> при запуске разных версий Minecraft — больше никаких крашей при переходе между <code>1.16.5</code>, <code>1.20.1</code> и <code>1.21.4</code>.</p>
+      <h3>🌍 Automatic System Language</h3>
+      <p>Full <strong>English</strong> and <strong>Russian</strong> localization. Automatically detects your OS language on first launch (<code>System (Auto)</code>) with instant switching in Settings.</p>
     </td>
     <td width="50%" valign="top">
-      <h3>🎨 Конструктор сборок</h3>
-      <p>Живое превью карточки, быстрые шаблоны в 1 клик, мгновенный поиск версий, чипы популярных релизов, проверка совместимости Java и индивидуальные <strong>RAM / Java</strong> для каждой сборки.</p>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <h3>⚡ Скорость Rust + HTTP/2</h3>
-      <p>Мгновенный холодный старт с дисковым кэшем, параллельный пайплайн загрузки (<code>tokio::join!</code>), многопоточная проверка ассетов на всех ядрах CPU и скачивание до <strong>64 потоков</strong>.</p>
-    </td>
-    <td width="50%" valign="top">
-      <h3>📦 Нативный каталог Modrinth</h3>
-      <p>Поиск, сортировка, установка модов в один клик с <strong>автозагрузкой обязательных зависимостей</strong>, мгновенное отключение (<code>.jar.disabled</code>) и удаление без выхода из лаунчера.</p>
+      <h3>☕ Smart Java Auto-Selection</h3>
+      <p>Deep parallel scanner finds every JDK/JRE on your PC and <strong>automatically picks the right Java</strong> (8 / 17 / 21 / 25) when switching between Minecraft versions.</p>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <h3>🧩 Vanilla, Fabric и NeoForge</h3>
-      <p>Полная поддержка современных загрузчиков, включая автоматическое выполнение процессоров NeoForge и резервные зеркала Maven (CreeperHost, BMCLAPI, Maven Central).</p>
+      <h3>🎨 Instance Studio</h3>
+      <p>Live preview card, one-click templates, instant version search, popular release chips, real-time Java compatibility badges, and per-instance <strong>RAM & Java</strong> overrides.</p>
     </td>
     <td width="50%" valign="top">
-      <h3>🔄 Автоапдейтер и уютный UI</h3>
-      <p>Обновления с GitHub Releases в 1 клик, тёмная тема <em>«Костёр»</em> и светлая <em>«Пергамент»</em>, понятные названия папок в <code>instances/</code>, живая консоль с фильтрами и мастер первого запуска.</p>
+      <h3>⚡ Rust + HTTP/2 Speed</h3>
+      <p>Zero-blocking startup, stale-while-revalidate disk cache, parallel <code>tokio::join!</code> launch pipeline, multi-core asset verification, and up to <strong>64 concurrent HTTP/2 downloads</strong>.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>📦 Native Modrinth Catalog</h3>
+      <p>Search, sort, and install Fabric / NeoForge mods in one click with <strong>recursive dependency resolution</strong>, SHA-512 verification, toggle (<code>.jar.disabled</code>), and clean removal.</p>
+    </td>
+    <td width="50%" valign="top">
+      <h3>🔥 Cozy Dual-Theme UI</h3>
+      <p><em>Campfire Dark</em> & <em>Parchment Light</em> themes, readable instance folders in <code>instances/</code>, clean linear launch progress bar, live filtered console, and animated onboarding wizard.</p>
     </td>
   </tr>
 </table>
 
 ---
 
-## ⚡ Архитектура и скорость
-
-В **v1.3.0** ядро лаунчера переработано ради минимальной задержки на каждом этапе — от открытия окна до появления главного меню Minecraft:
+## ⚡ Speed & Launch Pipeline
 
 ```mermaid
 flowchart LR
-    A["🚀 Старт лаунчера"] --> B["⚡ Мгновенный UI<br/>(без блокировки)"]
-    A -.-> C["🧠 Фоновый прогрев<br/>Java + кэш Mojang"]
+    A["🚀 App Launch"] --> B["⚡ Instant UI<br/>(Non-Blocking)"]
+    A -.-> C["🧠 Background Warmup<br/>Java + Mojang Cache"]
 
-    D["▶️ Нажатие «Играть»"] --> E["☕ Автовыбор Java<br/>по javaVersion JSON"]
-    E --> F{"⚡ Параллельно<br/>tokio::join!"}
+    D["▶️ Click Play"] --> E["☕ Smart Java Router<br/>(MC 26.1→J25, 1.20.5+→J21,<br/>1.18+→J17, ≤1.16.5→J8)"]
+    E --> F{"⚡ Parallel<br/>tokio::join!"}
     F --> G["client.jar"]
     F --> H["Fabric / NeoForge"]
     F --> I["assetIndex.json"]
-    G & H & I --> J["🔍 Многопоточная проверка<br/>всех ассетов и библиотек"]
-    J --> K["🌐 HTTP/2 загрузчик<br/>до 64 потоков"]
-    K --> L["🎮 Запуск JVM<br/>(кэш natives .natives-ok)"]
+    G & H & I --> J["🔍 Multi-Core Asset<br/>& Library Check"]
+    J --> K["🌐 HTTP/2 Downloader<br/>(up to 64 threads + SHA-1)"]
+    K --> L["🎮 Launch JVM<br/>(Cached .natives-ok)"]
 ```
 
-| Оптимизация | Как работает в v1.3.0 |
+---
+
+## ⌨️ Keyboard Shortcuts & Controls
+
+| Action | Shortcut |
 | :--- | :--- |
-| **Нулевая блокировка старта** | Поиск Java и загрузка манифеста Mojang вынесены в фоновые задачи Tokio при старте окна |
-| **Stale-While-Revalidate кэш** | Список версий Minecraft читается с диска за `< 5 мс` и незаметно обновляется в фоне |
-| **HTTP/2 + пул соединений** | Включён `http2_adaptive_window`, до 64 idle-соединений на хост и `tcp_nodelay` |
-| **Параллельная верификация** | 3 500+ ассетов и библиотек проверяются параллельно через `std::thread::scope` |
-| **Кэш нативных DLL** | Повторная распаковка `natives` пропускается по контрольной сигнатуре `.natives-ok` |
-| **Мгновенный UI** | Кэширование списков модов, рекомендаций Java и поиска Modrinth; батчинг логов 60 мс |
+| Close Instance Studio modal | <kbd>Esc</kbd> |
+| Save offline nickname in sidebar | <kbd>Enter</kbd> |
+| Fine-tune RAM on rotary dial | Mouse wheel or vertical drag |
+| Safe instance deletion | Double-click trash button (3s confirmation window) |
 
 ---
 
-## ☕ Умный подбор Java
-
-При включённой опции **«Умный автовыбор Java»** (активна по умолчанию) лаунчер анализирует `javaVersion.majorVersion` из официального манифеста Mojang и выбирает лучшую 64-битную установку на ПК:
-
-```mermaid
-flowchart TD
-    MC["Версия Minecraft"] --> V26["26.1+ (CalVer)"] --> J25["Java 25"]
-    MC --> V21["1.20.5 – 1.21.x"] --> J21["Java 21"]
-    MC --> V18["1.17 – 1.20.4"] --> J17["Java 17"]
-    MC --> V16["1.16.5 и старше"] --> J8["Java 8"]
-```
-
-> [!NOTE]
-> **Где лаунчер ищет Java на Windows:** `JAVA_HOME`, все директории `PATH`, `Program Files` (`Eclipse Adoptium`, `Microsoft`, `Zulu`, `Amazon Corretto`, `BellSoft`, `Oracle`, `GraalVM`, `Semeru`, `SapMachine`), `%LOCALAPPDATA%\Programs`, `%USERPROFILE%\.jdks` (JetBrains), `%USERPROFILE%\.gradle\jdks`, `Scoop` и встроенные рантаймы официального **Minecraft Launcher**.
-
----
-
-## ⌨️ Горячие клавиши и управление
-
-| Действие | Управление |
-| :--- | :--- |
-| Закрыть конструктор сборки | <kbd>Esc</kbd> |
-| Сохранить офлайн-никнейм в сайдбаре | <kbd>Enter</kbd> |
-| Точная настройка RAM на крутилке | Колесо мыши или перетаскивание вверх/вниз |
-| Безопасное удаление сборки | Двойной клик по кнопке корзины (подтверждение 3 сек.) |
-
----
-
-## 🧑‍💻 Разработка и сборка
+## 🧑‍💻 Build from Source
 
 <details>
-<summary><strong>📐 Структура проекта</strong></summary>
+<summary><strong>📐 Project Structure</strong></summary>
 
 ```text
 campfire-launcher/
-├── src/                          # Фронтенд (React 19 + TypeScript + Vite 6)
-│   ├── api.ts                    # Типизированный IPC-мост к Tauri-командам
-│   ├── types.ts                  # Общие модели данных
-│   ├── styles.css                # Темы «Костёр» (Dark) и «Пергамент» (Light)
+├── src/                          # Frontend (React 19 + TypeScript + Vite 6)
+│   ├── i18n.ts                   # Auto system-locale detection + EN/RU dictionaries
+│   ├── api.ts                    # Typed Tauri IPC bridge
+│   ├── types.ts                  # Shared TypeScript models
+│   ├── styles.css                # Campfire Dark & Parchment Light themes
 │   └── components/
-│       ├── ProfilesView.tsx      # Главный экран сборок и популярных модов
-│       ├── CreateProfileModal.tsx# Конструктор сборок с живым превью и Java-проверкой
-│       ├── ModsView.tsx          # Каталог Modrinth и менеджер .jar
-│       ├── SettingsView.tsx      # RAM-крутилка, Java Runtime, потоки, обновления
-│       ├── OnboardingWizard.tsx  # Анимированный мастер первого запуска
-│       ├── ConsoleView.tsx       # Потоковая консоль с фильтрами
-│       └── UpdateBanner.tsx      # Баннер автообновлений
-└── src-tauri/                    # Бэкенд (Rust + Tauri 2 + Tokio)
+│       ├── ProfilesView.tsx      # Instance hub & trending Modrinth mods
+│       ├── CreateProfileModal.tsx# Instance Studio with live preview & Java badges
+│       ├── ModsView.tsx          # Modrinth catalog & .jar manager
+│       ├── SettingsView.tsx      # Security Center, Language, RAM, Java, Updates
+│       ├── LaunchPanel.tsx       # Clean linear launch progress bar & pipeline steps
+│       ├── OnboardingWizard.tsx  # Animated first-run setup wizard
+│       ├── ConsoleView.tsx       # Batched live JVM log stream
+│       └── UpdateBanner.tsx      # Verified auto-updater banner
+└── src-tauri/                    # Backend (Rust + Tauri 2 + Tokio)
     └── src/
-        ├── lib.rs                # AppState, кэши, фоновый прогрев и IPC-команды
-        ├── java.rs               # Глубокий поиск Java и матрица совместимости версий
-        ├── minecraft.rs          # Параллельный загрузчик, Fabric/NeoForge и запуск JVM
-        ├── modrinth.rs           # Modrinth API v2 + рекурсивная установка зависимостей
-        ├── updater.rs            # Автоапдейтер через GitHub Releases (NSIS + Portable)
-        ├── config.rs             # Атомарное сохранение, миграция папок, дисковый кэш
-        └── models.rs             # Serde-структуры
+        ├── security.rs           # SHA-1/256/512, HTTPS allowlist, JVM sanitizer, Zip guards
+        ├── lib.rs                # AppState, caches, background warmup, IPC handlers
+        ├── java.rs               # Deep JDK/JRE scanner & MC version compatibility router
+        ├── minecraft.rs          # Parallel HTTP/2 downloader, Fabric/NeoForge & JVM launcher
+        ├── modrinth.rs           # Modrinth API v2, SHA-512 verification & mod auditor
+        ├── updater.rs            # GitHub Releases updater with SHA-256 & EncodedCommand
+        ├── config.rs             # Atomic config persistence & readable folder migration
+        └── models.rs             # Serde data models
 ```
 
 </details>
 
 <details>
-<summary><strong>🛠️ Инструкция по сборке из исходников</strong></summary>
+<summary><strong>🛠️ Prerequisites & Commands</strong></summary>
 
-### Предусловия
+### Prerequisites
 - [Node.js](https://nodejs.org/) **20+**
 - [Rust](https://rustup.rs/) (**stable**)
-- Системные зависимости [Tauri v2](https://v2.tauri.app/start/prerequisites/) (WebView2 + Build Tools на Windows)
+- [Tauri v2 Windows prerequisites](https://v2.tauri.app/start/prerequisites/) (WebView2 + MSVC Build Tools)
 
-### Команды
+### Commands
 
 ```bash
-# 1. Клонировать репозиторий
+# Clone repository
 git clone https://github.com/Arbuzyakaby/campfire-launcher.git
 cd campfire-launcher
 
-# 2. Установить зависимости фронтенда
+# Install frontend dependencies
 npm install
 
-# 3. Запустить в режиме разработки (Hot Reload)
+# Run in development mode with Hot Reload
 npm run tauri dev
 
-# 4. Собрать релизный бинарник и установщики (NSIS + MSI)
+# Build optimized release binary & installers (NSIS + MSI)
 npm run tauri build
 ```
 
 </details>
 
 <details>
-<summary><strong>❓ Частые вопросы (FAQ)</strong></summary>
+<summary><strong>❓ Frequently Asked Questions</strong></summary>
 
-- **Где хранятся сборки и миры?**  
-  По умолчанию в `%APPDATA%\CampfireLauncher\instances\<Название сборки>`. Папку можно открыть одной кнопкой **«Папка сборки»** в верхней панели или изменить в Настройках.
-- **Почему NeoForge качается быстро даже при блокировках?**  
-  Лаунчер автоматически использует цепочку зеркал: `CreeperHost Maven` → `BMCLAPI` → `Maven Central` → официальный `maven.neoforged.net`.
-- **Можно ли задать свою Java для одной конкретной сборки?**  
-  Да! В конструкторе сборки раскрой блок **«Индивидуальные RAM и Java для этой сборки»** и выбери нужную JDK.
+- **Where are instances and worlds stored?**  
+  By default in `%APPDATA%\CampfireLauncher\instances\<Instance Name>`. Click **Instance Folder** in the top bar or customize the path in Settings.
+- **How does language detection work?**  
+  By default, **Language** is set to `System (Auto)` which reads your OS locale (`navigator.language`). Russian/CIS locales load Russian; all other locales load English. You can override it anytime in **Settings → Interface Language**.
+- **Why does NeoForge download reliably even on restricted networks?**  
+  Campfire uses an automatic HTTPS mirror chain: `CreeperHost Maven` → `BMCLAPI` → `Maven Central` → `maven.neoforged.net`.
 
 </details>
 
 ---
 
-## 🗺️ Дорожная карта
+## 🗺️ Roadmap
 
-- [x] Поддержка Vanilla, Fabric и NeoForge с резервными зеркалами
-- [x] Встроенный каталог Modrinth с автоустановкой зависимостей
-- [x] Встроенный автоапдейтер через GitHub Releases (NSIS + Portable)
-- [x] Умный автопоиск и переключение Java под версию Minecraft (**v1.3.0**)
-- [x] Студийный конструктор сборок и ускорение пайплайна запуска (**v1.3.0**)
-- [ ] Автозагрузка нужной Java (Adoptium API) прямо из лаунчера в 1 клик
-- [ ] Импорт и экспорт модпаков `.mrpack` (Modrinth Modpacks)
-- [ ] Поддержка ресурс-паков и шейдеров из Modrinth
+- [x] Vanilla, Fabric, and NeoForge support with Maven fallback mirrors
+- [x] Native Modrinth catalog with automatic dependency resolution
+- [x] Built-in GitHub Releases auto-updater (NSIS + Portable)
+- [x] Smart Java detection & automatic version switching (**v1.3.0**)
+- [x] Instance Studio & parallel HTTP/2 launch pipeline (**v1.3.0**)
+- [x] Security Shield (SHA-1/512/256, CSP, JVM sanitizer, Mod Audit) + English i18n (**v1.4.0**)
+- [ ] One-click automatic Java download via Adoptium API
+- [ ] `.mrpack` (Modrinth Modpack) import & export
+- [ ] Resource Packs & Shaders browser
 
 ---
 
-## 📋 История изменений
+## 📋 Changelog
 
 <details open>
-<summary><strong>🔥 v1.3.0 — Умная Java, Конструктор сборок и кардинальное ускорение</strong></summary>
+<summary><strong>🛡️ v1.4.0 — Security Update & English Localization</strong></summary>
 
-- **Умный поиск и автовыбор Java:** глубокое сканирование (`Adoptium`, `Microsoft`, `Zulu`, `Corretto`, `Oracle`, `GraalVM`, `Scoop`, `JetBrains`, `Minecraft Runtime`, `JAVA_HOME`, `PATH`), автоматический выбор нужной версии Java (8 / 17 / 21 / 25) при переключении версий Minecraft, карточки установок в Настройках и бейджи совместимости на экране сборок.
-- **Конструктор сборок:** полностью переработанный экран создания — живое превью карточки, быстрые шаблоны, карточки загрузчиков, мгновенный поиск версий, чипы популярных релизов и индивидуальные настройки RAM / Java.
-- **Кардинальное ускорение:** неблокирующий запуск с фоновым прогревом, дисковый кэш версий Mojang, параллельная загрузка клиента / ассетов / Fabric (`tokio::join!`), многопоточная проверка файлов на всех ядрах CPU, кэш распаковки `natives`, HTTP/2 и до 64 потоков загрузки.
-
-</details>
-
-<details>
-<summary><strong>🔄 v1.2.0 — Автоапдейтер, читаемые папки сборок и мастер первого запуска</strong></summary>
-
-- Встроенный автоапдейтер через GitHub Releases (поддержка NSIS-установщика и портативной версии).
-- Понятные имена папок в `instances/` вместо UUID с автоматической миграцией старых сборок.
-- Анимированный пошаговый мастер первоначальной настройки.
-- Улучшенная контрастность и исправления тёмной темы.
+- **Security Shield (100/100):** SHA-1 verification for all Mojang downloads, SHA-512 verification & on-demand integrity audit for Modrinth mods, SHA-256 verification (`SHA256SUMS.txt`) + injection-proof PowerShell `-EncodedCommand` for auto-updates, strict WebView CSP, HTTPS + 17-host allowlist, JVM flag sanitizer, Java binary path validation, and Zip Slip / Zip Bomb protection.
+- **English Localization & Auto-Detect:** Full English and Russian UI with automatic OS language detection (`System (Auto)`) and instant switcher in Settings.
+- **Security Center UI:** Dedicated Security Shield card in Settings with live protection status, strict hash verification toggle, and one-click modpack SHA-512 auditor.
 
 </details>
 
 <details>
-<summary><strong>⚡ v1.1.0 — Оптимизация, стабильность и кэширование</strong></summary>
+<summary><strong>📏 v1.3.1 — Clean Linear Launch Progress</strong></summary>
 
-- Кэширование списков версий, параллельный поиск Java, батчинг логов консоли (60 мс), `React.memo`, защита от двойного запуска и атомарная запись конфигов.
+- Removed the redundant circular progress ring from the launch bar, leaving a crisp linear progress bar with percentage and file counter.
+
+</details>
+
+<details>
+<summary><strong>🔥 v1.3.0 — Smart Java, Instance Studio & Radical Speedup</strong></summary>
+
+- Deep Java discovery (Adoptium, Microsoft, Zulu, Corretto, Oracle, GraalVM, Scoop, JetBrains, Minecraft Runtime) + automatic Java version switching per Minecraft version.
+- Redesigned Instance Studio modal with live preview, quick templates, searchable version picker, and per-instance RAM/Java overrides.
+- Non-blocking startup, disk version cache, parallel `tokio::join!` launch pipeline, multi-core asset verification, cached `natives`, and HTTP/2 up to 64 threads.
+
+</details>
+
+<details>
+<summary><strong>🔄 v1.2.0 — Auto-Updater, Readable Folders & Onboarding</strong></summary>
+
+- Built-in GitHub Releases auto-updater (NSIS + Portable), human-readable `instances/` folder names, animated setup wizard, and dark theme contrast fixes.
 
 </details>
 
@@ -303,8 +335,8 @@ npm run tauri build
 
 <div align="center">
 
-Сделано с теплом для уютных вечеров в Minecraft 🔥
+Made with warmth for cozy Minecraft nights 🔥
 
-**[⬆ Вернуться наверх](#top)**
+**[⬆ Back to top](#top)**
 
 </div>

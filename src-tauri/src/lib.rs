@@ -3,6 +3,7 @@ mod java;
 mod minecraft;
 mod models;
 mod modrinth;
+mod security;
 mod updater;
 
 use chrono::Local;
@@ -88,8 +89,13 @@ async fn get_settings(state: State<'_, AppState>) -> Result<LauncherSettings, St
 #[tauri::command]
 async fn update_settings(
     state: State<'_, AppState>,
-    settings: LauncherSettings,
+    mut settings: LauncherSettings,
 ) -> Result<LauncherSettings, String> {
+    settings.username = security::sanitize_username(&settings.username);
+    security::validate_data_dir(std::path::Path::new(&settings.data_dir))?;
+    if !settings.java_path.trim().is_empty() {
+        security::validate_java_binary_path(&settings.java_path)?;
+    }
     let to_save = settings.clone();
     tokio::task::spawn_blocking(move || save_settings(&to_save))
         .await
@@ -118,6 +124,10 @@ async fn create_profile(
     if trimmed.is_empty() {
         return Err("Название сборки не может быть пустым".to_string());
     }
+    security::validate_version_id(&mc_version)?;
+    if let Some(lv) = loader_version.as_deref().filter(|s| !s.is_empty()) {
+        security::validate_version_id(lv)?;
+    }
 
     let data_dir = PathBuf::from(&state.settings.read().await.data_dir);
     let mut profiles = state.profiles.write().await;
@@ -126,6 +136,9 @@ async fn create_profile(
     let clean_java = java_path
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
+    if let Some(jp) = clean_java.as_deref() {
+        security::validate_java_binary_path(jp)?;
+    }
 
     let profile = Profile {
         id: Uuid::new_v4().to_string(),
@@ -550,8 +563,35 @@ async fn install_update(
     state: State<'_, AppState>,
     download_url: String,
     asset_name: String,
+    checksums_url: Option<String>,
 ) -> Result<(), String> {
-    updater::download_and_install_update(app, state.http.clone(), download_url, asset_name).await
+    updater::download_and_install_update(
+        app,
+        state.http.clone(),
+        download_url,
+        asset_name,
+        checksums_url,
+    )
+    .await
+}
+
+#[tauri::command]
+async fn get_security_status(state: State<'_, AppState>) -> Result<security::SecurityStatus, String> {
+    let strict = state.settings.read().await.strict_hash_verification;
+    Ok(security::build_security_status(strict))
+}
+
+#[tauri::command]
+async fn audit_profile_mods(
+    state: State<'_, AppState>,
+    profile_id: String,
+) -> Result<security::ModAuditReport, String> {
+    let data_dir = PathBuf::from(&state.settings.read().await.data_dir);
+    let folder_key = resolve_folder_key(&state, &profile_id).await;
+    let pid = profile_id.clone();
+    tokio::task::spawn_blocking(move || modrinth::audit_profile_mods(&data_dir, &folder_key, &pid))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -655,6 +695,8 @@ pub fn run() {
             get_app_version,
             check_for_updates,
             install_update,
+            get_security_status,
+            audit_profile_mods,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Campfire Launcher");

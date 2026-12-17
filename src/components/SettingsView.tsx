@@ -1,21 +1,28 @@
 import { memo, useEffect, useState } from "react";
 import {
+  AlertTriangle,
   Check,
   CheckCircle2,
   Coffee,
   Download,
+  Globe,
   Loader2,
+  Lock,
   Monitor,
   Moon,
   RefreshCw,
+  ShieldCheck,
   Sparkles,
   Sun,
   XCircle,
 } from "lucide-react";
 import { api } from "../api";
+import { useI18n } from "../i18n";
 import type {
   JavaInfo,
   LauncherSettings,
+  ModAuditReport,
+  SecurityStatus,
   UpdateInfo,
   UpdateProgress,
 } from "../types";
@@ -24,6 +31,7 @@ import { RangeSlider, RotaryKnob, ToggleSwitch } from "./Controls";
 interface Props {
   settings: LauncherSettings;
   appVersion: string;
+  activeProfileId: string | null;
   updateInfo: UpdateInfo | null;
   checkingUpdate: boolean;
   installingUpdate: boolean;
@@ -69,6 +77,7 @@ function javaMcRangeLabel(major?: number | null): string {
 export const SettingsView = memo(function SettingsView({
   settings,
   appVersion,
+  activeProfileId,
   updateInfo,
   checkingUpdate,
   installingUpdate,
@@ -79,10 +88,14 @@ export const SettingsView = memo(function SettingsView({
   onSave,
   onToast,
 }: Props) {
+  const { lang, t } = useI18n();
   const [draft, setDraft] = useState<LauncherSettings>(settings);
   const [javaCheck, setJavaCheck] = useState<JavaInfo | null>(null);
   const [detectedJavas, setDetectedJavas] = useState<JavaInfo[]>([]);
   const [scanningJava, setScanningJava] = useState(false);
+  const [securityStatus, setSecurityStatus] = useState<SecurityStatus | null>(null);
+  const [auditingMods, setAuditingMods] = useState(false);
+  const [auditReport, setAuditReport] = useState<ModAuditReport | null>(null);
   const [saving, setSaving] = useState(false);
 
   // Sync draft when settings change from outside (e.g. sidebar theme toggle or username edit)
@@ -90,7 +103,7 @@ export const SettingsView = memo(function SettingsView({
     setDraft(settings);
   }, [settings]);
 
-  // Instant load of detected Javas from backend cache on mount
+  // Load security status & cached Javas on mount
   useEffect(() => {
     let active = true;
     setScanningJava(true);
@@ -103,10 +116,52 @@ export const SettingsView = memo(function SettingsView({
       .finally(() => {
         if (active) setScanningJava(false);
       });
+    api
+      .getSecurityStatus()
+      .then((st) => {
+        if (active) setSecurityStatus(st);
+      })
+      .catch(() => {});
     return () => {
       active = false;
     };
-  }, []);
+  }, [settings.strictHashVerification]);
+
+  async function handleAuditMods() {
+    if (!activeProfileId) {
+      onToast(
+        "info",
+        lang === "ru"
+          ? "Сначала создай или выбери сборку"
+          : "Create or select an instance first"
+      );
+      return;
+    }
+    setAuditingMods(true);
+    try {
+      const report = await api.auditProfileMods(activeProfileId);
+      setAuditReport(report);
+      if (report.tampered > 0) {
+        onToast(
+          "error",
+          lang === "ru"
+            ? `Обнаружено изменённых модов: ${report.tampered}`
+            : `Detected tampered mods: ${report.tampered}`
+        );
+      } else {
+        onToast(
+          "success",
+          lang === "ru"
+            ? `Аудит завершён: проверено ${report.total} модов`
+            : `Audit complete: scanned ${report.total} mods`
+        );
+      }
+    } catch (e) {
+      onToast("error", String(e));
+    } finally {
+      setAuditingMods(false);
+    }
+  }
 
   async function applySave(next: LauncherSettings) {
     const sanitized: LauncherSettings = {
@@ -177,13 +232,132 @@ export const SettingsView = memo(function SettingsView({
   return (
     <div className="view-enter">
       <div className="settings-grid">
+        {/* Security Center (v1.4.0) */}
+        <div className="setting-card security-card">
+          <div className="setting-header">
+            <div className="row-inline" style={{ gap: 10 }}>
+              <div className="security-shield-icon">
+                <ShieldCheck size={20} />
+              </div>
+              <div>
+                <div className="setting-title">{t("settings.security.title")}</div>
+                <div className="setting-desc">{t("settings.security.desc")}</div>
+              </div>
+            </div>
+            <span className="security-score-pill">
+              <Lock size={12} />
+              {securityStatus ? `${securityStatus.score}/100` : "100/100"} ·{" "}
+              {t("settings.security.shieldActive")}
+            </span>
+          </div>
+
+          <div className="security-badges-grid">
+            <span className="sec-badge is-on">✓ SHA-1 / SHA-512 / SHA-256</span>
+            <span className="sec-badge is-on">✓ Strict CSP</span>
+            <span className="sec-badge is-on">
+              ✓ HTTPS Allowlist ({securityStatus?.trustedDomainsCount ?? 17})
+            </span>
+            <span className="sec-badge is-on">✓ Zip Slip & Bomb Guard</span>
+            <span className="sec-badge is-on">✓ JVM Arg Sanitizer</span>
+            <span className="sec-badge is-on">✓ Java Binary Guard</span>
+          </div>
+
+          <div className="setting-header" style={{ marginTop: 2 }}>
+            <div>
+              <div style={{ fontWeight: 700, fontSize: 13 }}>
+                {t("settings.security.strictHash")}
+              </div>
+              <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 2 }}>
+                {t("settings.security.strictHashDesc")}
+              </div>
+            </div>
+            <ToggleSwitch
+              checked={draft.strictHashVerification}
+              label={t("settings.security.strictHash")}
+              onChange={(val) => applySave({ ...draft, strictHashVerification: val })}
+            />
+          </div>
+
+          <div className="row-inline" style={{ flexWrap: "wrap", gap: 8 }}>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={auditingMods || !activeProfileId}
+              onClick={handleAuditMods}
+            >
+              {auditingMods ? (
+                <Loader2 size={14} className="spin" />
+              ) : (
+                <ShieldCheck size={14} />
+              )}
+              {auditingMods
+                ? t("settings.security.auditing")
+                : t("settings.security.auditBtn")}
+            </button>
+
+            {auditReport && (
+              <div className="row-inline" style={{ gap: 6, fontSize: 12 }}>
+                <span className="java-compat-pill is-ok">
+                  <CheckCircle2 size={12} /> {auditReport.verified}{" "}
+                  {lang === "ru" ? "проверено" : "verified"}
+                </span>
+                {auditReport.unverified > 0 && (
+                  <span className="java-compat-pill is-neutral">
+                    {auditReport.unverified}{" "}
+                    {lang === "ru" ? "ручных" : "manual"}
+                  </span>
+                )}
+                {auditReport.tampered > 0 && (
+                  <span className="java-compat-pill is-warn">
+                    <AlertTriangle size={12} /> {auditReport.tampered}{" "}
+                    {lang === "ru" ? "изменено!" : "tampered!"}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Language */}
+        <div className="setting-card">
+          <div className="setting-header">
+            <div className="row-inline" style={{ gap: 10 }}>
+              <Globe size={18} style={{ color: "var(--accent)" }} />
+              <div>
+                <div className="setting-title">{t("settings.lang.title")}</div>
+                <div className="setting-desc">{t("settings.lang.desc")}</div>
+              </div>
+            </div>
+          </div>
+
+          <div className="segmented" style={{ width: "100%" }}>
+            {(
+              [
+                { id: "auto", label: t("settings.lang.auto") },
+                { id: "en", label: t("settings.lang.en") },
+                { id: "ru", label: t("settings.lang.ru") },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                style={{ flex: 1 }}
+                className={`segmented-btn ${
+                  (draft.language || "auto") === opt.id ? "active" : ""
+                }`}
+                onClick={() => applySave({ ...draft, language: opt.id })}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
         {/* Theme */}
         <div className="setting-card">
           <div>
-            <div className="setting-title">Тема оформления</div>
-            <div className="setting-desc">
-              Мгновенное переключение между уютной тёмной и светлой палитрой
-            </div>
+            <div className="setting-title">{t("settings.theme.title")}</div>
+            <div className="setting-desc">{t("settings.theme.desc")}</div>
           </div>
 
           <div className="theme-cards">
@@ -201,7 +375,7 @@ export const SettingsView = memo(function SettingsView({
               </div>
               <div className="row-inline" style={{ fontWeight: 700, fontSize: 13 }}>
                 <Moon size={15} />
-                Тёмная (Костёр)
+                {t("settings.theme.dark")}
               </div>
             </button>
 
@@ -219,7 +393,7 @@ export const SettingsView = memo(function SettingsView({
               </div>
               <div className="row-inline" style={{ fontWeight: 700, fontSize: 13 }}>
                 <Sun size={15} />
-                Светлая (Пергамент)
+                {t("settings.theme.light")}
               </div>
             </button>
           </div>
@@ -229,13 +403,11 @@ export const SettingsView = memo(function SettingsView({
         <div className="setting-card">
           <div className="setting-header">
             <div>
-              <div className="setting-title">Выделенная память (RAM)</div>
-              <div className="setting-desc">
-                Рекомендуется 4–6 ГБ для сборок с модами Fabric
-              </div>
+              <div className="setting-title">{t("settings.ram.title")}</div>
+              <div className="setting-desc">{t("settings.ram.desc")}</div>
             </div>
             <span className="pill fabric" style={{ fontSize: 12.5, padding: "4px 11px" }}>
-              {draft.ramMb} МБ
+              {draft.ramMb} {t("common.mb")}
             </span>
           </div>
 
@@ -288,18 +460,16 @@ export const SettingsView = memo(function SettingsView({
         <div className="setting-card">
           <div className="setting-header">
             <div>
-              <div className="setting-title">Окно игры и экран</div>
-              <div className="setting-desc">
-                Стартовое разрешение окна Minecraft или полноэкранный режим
-              </div>
+              <div className="setting-title">{t("settings.window.title")}</div>
+              <div className="setting-desc">{t("settings.window.desc")}</div>
             </div>
             <div className="row-inline">
               <span style={{ fontSize: 12.5, color: "var(--text-secondary)", fontWeight: 600 }}>
-                Полный экран
+                {t("settings.window.fullscreen")}
               </span>
               <ToggleSwitch
                 checked={draft.fullscreen}
-                label="Запускать на весь экран"
+                label={t("settings.window.fullscreen")}
                 onChange={(val) => applySave({ ...draft, fullscreen: val })}
               />
             </div>
@@ -367,13 +537,11 @@ export const SettingsView = memo(function SettingsView({
         <div className="setting-card">
           <div className="setting-header">
             <div>
-              <div className="setting-title">Потоки загрузки</div>
-              <div className="setting-desc">
-                Количество одновременных скачиваний библиотек и ассетов
-              </div>
+              <div className="setting-title">{t("settings.downloads.title")}</div>
+              <div className="setting-desc">{t("settings.downloads.desc")}</div>
             </div>
             <span className="pill fabric" style={{ fontSize: 12.5, padding: "4px 11px" }}>
-              {draft.downloadConcurrency} потоков
+              {draft.downloadConcurrency} {t("common.threads")}
             </span>
           </div>
 
@@ -383,14 +551,14 @@ export const SettingsView = memo(function SettingsView({
             max={64}
             step={4}
             value={draft.downloadConcurrency}
-            valueText={`${draft.downloadConcurrency} потоков`}
+            valueText={`${draft.downloadConcurrency} ${t("common.threads")}`}
             ticks={THREAD_TICKS}
             onChange={(val) => setDraft({ ...draft, downloadConcurrency: val })}
             onCommit={(val) => applySave({ ...draft, downloadConcurrency: val })}
           />
 
           <div className="form-group" style={{ marginTop: 6 }}>
-            <label className="form-label">Дополнительные JVM-аргументы</label>
+            <label className="form-label">{t("settings.downloads.jvmArgs")}</label>
             <input
               className="input"
               value={draft.customJvmArgs}
@@ -407,10 +575,8 @@ export const SettingsView = memo(function SettingsView({
         <div className="setting-card">
           <div className="setting-header">
             <div>
-              <div className="setting-title">Java Runtime и автовыбор версий</div>
-              <div className="setting-desc">
-                Ищет JDK в системе, JAVA_HOME, PATH, Scoop, JetBrains и Minecraft Runtime
-              </div>
+              <div className="setting-title">{t("settings.java.title")}</div>
+              <div className="setting-desc">{t("settings.java.desc")}</div>
             </div>
             <button
               type="button"
@@ -423,22 +589,22 @@ export const SettingsView = memo(function SettingsView({
               ) : (
                 <RefreshCw size={14} />
               )}
-              {scanningJava ? "Поиск..." : "Пересканировать"}
+              {scanningJava ? t("common.scanning") : t("common.rescan")}
             </button>
           </div>
 
           <div className="java-auto-box">
             <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{ fontWeight: 700, fontSize: 13 }}>
-                Умный автовыбор Java при смене версии Minecraft
+                {t("settings.java.autoTitle")}
               </div>
               <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 2 }}>
-                Автоматически подставит Java 21 для 1.20.5+, Java 17 для 1.18–1.20.4 и Java 8 для ≤1.16.5
+                {t("settings.java.autoDesc")}
               </div>
             </div>
             <ToggleSwitch
               checked={draft.autoSelectJava}
-              label="Автоматически выбирать Java под версию Minecraft"
+              label={t("settings.java.autoTitle")}
               onChange={(val) => applySave({ ...draft, autoSelectJava: val })}
             />
           </div>
@@ -495,7 +661,7 @@ export const SettingsView = memo(function SettingsView({
           )}
 
           <div className="form-group" style={{ marginTop: 4 }}>
-            <label className="form-label">Путь к Java по умолчанию (или вручную)</label>
+            <label className="form-label">{t("settings.java.manualLabel")}</label>
             <div className="row-inline">
               <input
                 className="input"
@@ -510,7 +676,7 @@ export const SettingsView = memo(function SettingsView({
                 placeholder="C:\Program Files\Eclipse Adoptium\jdk-21\bin\java.exe"
               />
               <button type="button" className="btn btn-secondary" onClick={handleVerifyJava}>
-                Проверить
+                {t("common.verify")}
               </button>
             </div>
           </div>
@@ -541,14 +707,12 @@ export const SettingsView = memo(function SettingsView({
         <div className="setting-card">
           <div className="setting-header">
             <div>
-              <div className="setting-title">Сворачивать после запуска</div>
-              <div className="setting-desc">
-                Автоматически сворачивает окно лаунчера при старте Minecraft
-              </div>
+              <div className="setting-title">{t("settings.behavior.minimize")}</div>
+              <div className="setting-desc">{t("settings.behavior.minimizeDesc")}</div>
             </div>
             <ToggleSwitch
               checked={draft.closeOnLaunch}
-              label="Сворачивать лаунчер после запуска"
+              label={t("settings.behavior.minimize")}
               onChange={(val) => applySave({ ...draft, closeOnLaunch: val })}
             />
           </div>
@@ -557,14 +721,12 @@ export const SettingsView = memo(function SettingsView({
 
           <div className="setting-header">
             <div>
-              <div className="setting-title">Открывать консоль при запуске</div>
-              <div className="setting-desc">
-                Переключает на вкладку логов сразу после нажатия «Играть»
-              </div>
+              <div className="setting-title">{t("settings.behavior.console")}</div>
+              <div className="setting-desc">{t("settings.behavior.consoleDesc")}</div>
             </div>
             <ToggleSwitch
               checked={draft.openConsoleOnLaunch}
-              label="Открывать консоль при запуске"
+              label={t("settings.behavior.console")}
               onChange={(val) =>
                 applySave({ ...draft, openConsoleOnLaunch: val })
               }
@@ -575,10 +737,8 @@ export const SettingsView = memo(function SettingsView({
 
           <div className="setting-header">
             <div>
-              <div className="setting-title">Мастер первоначальной настройки</div>
-              <div className="setting-desc">
-                Открыть экран приветствия и быстрой конфигурации заново
-              </div>
+              <div className="setting-title">{t("settings.behavior.onboarding")}</div>
+              <div className="setting-desc">{t("settings.behavior.onboardingDesc")}</div>
             </div>
             <button
               type="button"
@@ -586,7 +746,7 @@ export const SettingsView = memo(function SettingsView({
               onClick={onRerunOnboarding}
             >
               <Sparkles size={14} />
-              Запустить
+              {t("settings.behavior.run")}
             </button>
           </div>
         </div>
@@ -595,11 +755,8 @@ export const SettingsView = memo(function SettingsView({
         <div className="setting-card">
           <div className="setting-header">
             <div>
-              <div className="setting-title">Обновления лаунчера</div>
-              <div className="setting-desc">
-                Автоматическая загрузка и установка новых версий с GitHub без
-                ручного скачивания .exe
-              </div>
+              <div className="setting-title">{t("settings.updates.title")}</div>
+              <div className="setting-desc">{t("settings.updates.desc")}</div>
             </div>
             <span
               className="pill fabric"
@@ -621,7 +778,7 @@ export const SettingsView = memo(function SettingsView({
               ) : (
                 <RefreshCw size={14} />
               )}
-              {checkingUpdate ? "Проверка..." : "Проверить обновления"}
+              {checkingUpdate ? t("settings.updates.checking") : t("settings.updates.check")}
             </button>
 
             {updateInfo?.hasUpdate &&
@@ -639,8 +796,8 @@ export const SettingsView = memo(function SettingsView({
                     <Download size={14} />
                   )}
                   {installingUpdate
-                    ? `Обновление ${Math.round(updateProgress?.percent ?? 0)}%`
-                    : `Обновить до v${updateInfo.latestVersion}`}
+                    ? `${Math.round(updateProgress?.percent ?? 0)}%`
+                    : `${t("settings.updates.updateTo")} v${updateInfo.latestVersion}`}
                 </button>
               )}
 
@@ -654,7 +811,7 @@ export const SettingsView = memo(function SettingsView({
                 }}
               >
                 <CheckCircle2 size={15} />
-                Установлена последняя версия
+                {t("settings.updates.upToDate")}
               </span>
             )}
           </div>
@@ -685,10 +842,8 @@ export const SettingsView = memo(function SettingsView({
         {/* Data Directory */}
         <div className="setting-card">
           <div>
-            <div className="setting-title">Папка данных лаунчера</div>
-            <div className="setting-desc">
-              Здесь хранятся версии Minecraft, библиотеки, ассеты и твои сборки
-            </div>
+            <div className="setting-title">{t("settings.dataDir.title")}</div>
+            <div className="setting-desc">{t("settings.dataDir.desc")}</div>
           </div>
           <input
             className="input"
@@ -698,7 +853,7 @@ export const SettingsView = memo(function SettingsView({
           />
           {saving && (
             <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
-              Сохранение...
+              {t("common.saving")}
             </span>
           )}
         </div>

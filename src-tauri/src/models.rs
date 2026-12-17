@@ -12,6 +12,12 @@ fn default_download_concurrency() -> usize {
 fn default_auto_select_java() -> bool {
     true
 }
+fn default_language() -> String {
+    "auto".to_string()
+}
+fn default_strict_hash_verification() -> bool {
+    true
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -57,6 +63,10 @@ pub struct LauncherSettings {
     pub onboarding_completed: bool,
     #[serde(default = "default_auto_select_java")]
     pub auto_select_java: bool,
+    #[serde(default = "default_language")]
+    pub language: String, // "auto" | "en" | "ru"
+    #[serde(default = "default_strict_hash_verification")]
+    pub strict_hash_verification: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -161,6 +171,8 @@ pub struct ModMetaEntry {
     pub version_number: String,
     pub icon_url: Option<String>,
     pub description: Option<String>,
+    #[serde(default)]
+    pub sha512: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

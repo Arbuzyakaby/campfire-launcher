@@ -15,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { api } from "../api";
+import { useI18n } from "../i18n";
 import type {
   JavaInfo,
   JavaRecommendation,
@@ -84,6 +85,7 @@ export function CreateProfileModal({
   onCreated,
   onError,
 }: Props) {
+  const { t } = useI18n();
   const [name, setName] = useState("");
   const [loader, setLoader] = useState<LoaderType>("fabric");
   const [showSnapshots, setShowSnapshots] = useState(false);
@@ -297,10 +299,10 @@ export function CreateProfileModal({
             </div>
             <div>
               <h2 style={{ fontSize: 18, fontWeight: 800, letterSpacing: "-0.02em" }}>
-                Конструктор сборки
+                {t("create.title")}
               </h2>
               <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
-                Изолированный профиль с автоподбором Java и папкой в instances/
+                {t("create.subtitle")}
               </div>
             </div>
           </div>
@@ -333,14 +335,14 @@ export function CreateProfileModal({
                 {loader !== "vanilla" && loaderVersion ? ` ${loaderVersion}` : ""}
               </span>
               <span className="pill">
-                {((customRamMb ?? defaultRamMb) / 1024).toFixed(1)} ГБ RAM
+                {((customRamMb ?? defaultRamMb) / 1024).toFixed(1)} {t("common.gb")} RAM
               </span>
               {javaRec && (
                 <span
                   className={`java-compat-pill is-${javaStatusClass}`}
                   title={
                     customJavaPath.trim()
-                      ? `Ручная Java: ${customJavaPath}`
+                      ? customJavaPath
                       : javaRec.reason
                   }
                 >
@@ -350,10 +352,10 @@ export function CreateProfileModal({
                     <AlertTriangle size={12} />
                   )}
                   {customJavaPath.trim()
-                    ? "Своя Java"
+                    ? t("profiles.customJava")
                     : javaRec.selected?.majorVersion
                     ? `Java ${javaRec.selected.majorVersion}`
-                    : `Нужна Java ${javaRec.requiredMajor}`}
+                    : `${t("profiles.needJava")} ${javaRec.requiredMajor}`}
                 </span>
               )}
             </div>
@@ -363,7 +365,7 @@ export function CreateProfileModal({
         {/* Quick Presets */}
         {latestReleaseId && (
           <div className="create-presets-row">
-            <span className="create-presets-label">Быстро:</span>
+            <span className="create-presets-label">{t("create.quick")}</span>
             <button
               type="button"
               className="chip-btn"
@@ -402,13 +404,13 @@ export function CreateProfileModal({
           {/* Name + Color */}
           <div className="create-two-col">
             <div className="form-group" style={{ flex: 1 }}>
-              <label className="form-label">Название сборки</label>
+              <label className="form-label">{t("create.name")}</label>
               <input
                 className="input"
                 placeholder={
                   mcVersion
                     ? `${loaderDisplayName} ${mcVersion}`
-                    : "Например: Уютное выживание"
+                    : t("create.namePlaceholder")
                 }
                 value={name}
                 onChange={(e) => setName(e.target.value)}
@@ -417,7 +419,7 @@ export function CreateProfileModal({
             </div>
 
             <div className="form-group">
-              <label className="form-label">Цвет эмблемы</label>
+              <label className="form-label">{t("create.emblemColor")}</label>
               <div className="color-swatches">
                 {COLORS.map((c) => (
                   <button
@@ -435,7 +437,7 @@ export function CreateProfileModal({
 
           {/* Loader Cards */}
           <div className="form-group">
-            <label className="form-label">Загрузчик модов</label>
+            <label className="form-label">{t("create.loader")}</label>
             <div className="loader-cards-grid">
               {LOADER_CARDS.map((card) => (
                 <button
@@ -447,10 +449,12 @@ export function CreateProfileModal({
                   <div className="loader-choice-top">
                     <span className="loader-choice-title">{card.title}</span>
                     <span className={`pill ${card.id}`} style={{ fontSize: 10 }}>
-                      {card.badge}
+                      {t(`create.loader.${card.id}.badge`)}
                     </span>
                   </div>
-                  <div className="loader-choice-desc">{card.desc}</div>
+                  <div className="loader-choice-desc">
+                    {t(`create.loader.${card.id}.desc`)}
+                  </div>
                 </button>
               ))}
             </div>
@@ -459,7 +463,7 @@ export function CreateProfileModal({
           {/* Version Picker with Search + Popular Chips */}
           <div className="form-group">
             <div className="setting-header">
-              <label className="form-label">Версия Minecraft</label>
+              <label className="form-label">{t("create.mcVersion")}</label>
               <div
                 style={{
                   display: "flex",
@@ -469,10 +473,10 @@ export function CreateProfileModal({
                   color: "var(--text-secondary)",
                 }}
               >
-                <span>Снапшоты</span>
+                <span>{t("create.snapshots")}</span>
                 <ToggleSwitch
                   checked={showSnapshots}
-                  label="Показать снапшоты"
+                  label={t("create.snapshots")}
                   onChange={setShowSnapshots}
                 />
               </div>
@@ -480,7 +484,7 @@ export function CreateProfileModal({
 
             {loadingVersions ? (
               <div className="row-inline" style={{ fontSize: 13, color: "var(--text-muted)" }}>
-                <Loader2 size={15} className="spin" /> Загрузка версий Mojang...
+                <Loader2 size={15} className="spin" /> {t("create.loadingVersions")}
               </div>
             ) : (
               <>
@@ -489,7 +493,7 @@ export function CreateProfileModal({
                     <Search size={14} className="version-search-icon" />
                     <input
                       className="input version-search-input"
-                      placeholder="Фильтр (напр. 1.21, 1.20.1)..."
+                      placeholder={t("create.filterPlaceholder")}
                       value={versionQuery}
                       onChange={(e) => setVersionQuery(e.target.value)}
                     />
@@ -501,7 +505,7 @@ export function CreateProfileModal({
                     onChange={(e) => setMcVersion(e.target.value)}
                   >
                     {filteredVersions.length === 0 ? (
-                      <option value="">Ничего не найдено</option>
+                      <option value="">{t("create.nothingFound")}</option>
                     ) : (
                       filteredVersions.map((v) => (
                         <option key={v.id} value={v.id}>
@@ -536,10 +540,12 @@ export function CreateProfileModal({
           {/* Loader Version */}
           {loader !== "vanilla" && (
             <div className="form-group">
-              <label className="form-label">Версия {loaderDisplayName}</label>
+              <label className="form-label">
+                {t("create.loaderVersion")} {loaderDisplayName}
+              </label>
               {loadingLoader ? (
                 <div className="row-inline" style={{ fontSize: 13, color: "var(--text-muted)" }}>
-                  <Loader2 size={15} className="spin" /> Поиск версий {loaderDisplayName}...
+                  <Loader2 size={15} className="spin" /> {t("create.searchingLoader")} {loaderDisplayName}...
                 </div>
               ) : loaderVersions.length > 0 ? (
                 <select
@@ -549,13 +555,13 @@ export function CreateProfileModal({
                 >
                   {loaderVersions.map((ver, idx) => (
                     <option key={ver} value={ver}>
-                      {ver} {idx === 0 ? "(новейшая)" : ""}
+                      {ver} {idx === 0 ? t("create.latest") : ""}
                     </option>
                   ))}
                 </select>
               ) : (
                 <div style={{ fontSize: 12.5, color: "var(--danger)" }}>
-                  Для версии {mcVersion} не найден {loaderDisplayName}
+                  {t("create.noLoaderFor")} {mcVersion}
                 </div>
               )}
             </div>
@@ -568,7 +574,7 @@ export function CreateProfileModal({
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ fontWeight: 700, fontSize: 12.5 }}>
                   {javaRec.status === "exact" || javaRec.status === "compatible"
-                    ? `Автовыбор Java: ${javaRec.reason}`
+                    ? `${t("create.javaAutoPrefix")} ${javaRec.reason}`
                     : javaRec.reason}
                 </div>
                 {javaRec.selected && (
@@ -589,7 +595,7 @@ export function CreateProfileModal({
             >
               <span className="row-inline" style={{ gap: 8 }}>
                 <Cpu size={14} />
-                Индивидуальные RAM и Java для этой сборки
+                {t("create.advancedToggle")}
               </span>
               {showAdvanced ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
             </button>
@@ -597,7 +603,7 @@ export function CreateProfileModal({
             {showAdvanced && (
               <div className="advanced-content">
                 <div className="form-group">
-                  <label className="form-label">Выделенная память (RAM)</label>
+                  <label className="form-label">{t("create.ramLabel")}</label>
                   <div className="row-inline" style={{ flexWrap: "wrap", gap: 6 }}>
                     {RAM_OPTIONS.map((opt) => (
                       <button
@@ -606,25 +612,25 @@ export function CreateProfileModal({
                         className={`ver-chip ${customRamMb === opt.value ? "is-active" : ""}`}
                         onClick={() => setCustomRamMb(opt.value)}
                       >
-                        {opt.label}
+                        {opt.value === null
+                          ? t("common.default")
+                          : `${opt.value / 1024} ${t("common.gb")}`}
                       </button>
                     ))}
                   </div>
                 </div>
 
                 <div className="form-group">
-                  <label className="form-label">Java Runtime сборки</label>
+                  <label className="form-label">{t("create.javaLabel")}</label>
                   <select
                     className="select"
                     value={customJavaPath}
                     onChange={(e) => setCustomJavaPath(e.target.value)}
                   >
-                    <option value="">
-                      Автовыбор по версии Minecraft (рекомендуется)
-                    </option>
+                    <option value="">{t("create.javaAutoOption")}</option>
                     {detectedJavas.map((j) => (
                       <option key={j.path} value={j.path}>
-                        Java {j.majorVersion ?? "?"} · {j.vendor || "Java"} ({j.source || "ПК"}) —{" "}
+                        Java {j.majorVersion ?? "?"} · {j.vendor || "Java"} ({j.source || "PC"}) —{" "}
                         {j.path}
                       </option>
                     ))}
@@ -638,7 +644,7 @@ export function CreateProfileModal({
         {/* Footer */}
         <div className="modal-studio-footer">
           <button type="button" className="btn btn-secondary" onClick={onClose}>
-            Отмена
+            {t("common.cancel")}
           </button>
           <button
             type="submit"
@@ -646,7 +652,7 @@ export function CreateProfileModal({
             disabled={creating || loadingVersions || loadingLoader || !mcVersion}
           >
             {creating && <Loader2 size={15} className="spin" />}
-            Создать сборку
+            {t("create.submit")}
           </button>
         </div>
       </form>

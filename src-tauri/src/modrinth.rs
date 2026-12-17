@@ -2,6 +2,10 @@ use crate::config::{instance_dir, mods_dir, write_atomic};
 use crate::models::{
     InstallModResult, InstalledMod, ModMetaEntry, ModrinthHit, ModrinthSearchResponse,
 };
+use crate::security::{
+    sha512_file, sha512_hex, validate_download_url, verify_sha1, verify_sha512, ModAuditEntry,
+    ModAuditReport,
+};
 use reqwest::Client;
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -60,10 +64,20 @@ struct RawVersion {
 }
 
 #[derive(Deserialize)]
+struct RawFileHashes {
+    #[serde(default)]
+    sha512: Option<String>,
+    #[serde(default)]
+    sha1: Option<String>,
+}
+
+#[derive(Deserialize)]
 struct RawVersionFile {
     url: String,
     filename: String,
     primary: bool,
+    #[serde(default)]
+    hashes: Option<RawFileHashes>,
 }
 
 #[derive(Deserialize)]
@@ -273,6 +287,7 @@ pub async fn install_mod_with_deps(
             .ok_or_else(|| format!("У версии мода «{}» нет файлов", project.title))?;
 
         validate_file_name(&file.filename)?;
+        validate_download_url(&file.url)?;
 
         let dl_resp = client
             .get(&file.url)
@@ -290,6 +305,18 @@ pub async fn install_mod_with_deps(
             .bytes()
             .await
             .map_err(|e| format!("Ошибка чтения файла {}: {e}", file.filename))?;
+
+        // Cryptographic SHA-512 / SHA-1 verification before writing to disk
+        if let Some(hashes) = &file.hashes {
+            if let Some(expected_512) = hashes.sha512.as_deref().filter(|s| !s.is_empty()) {
+                verify_sha512(&bytes, expected_512)
+                    .map_err(|e| format!("Блокировка безопасности ({}): {e}", file.filename))?;
+            } else if let Some(expected_1) = hashes.sha1.as_deref().filter(|s| !s.is_empty()) {
+                verify_sha1(&bytes, expected_1)
+                    .map_err(|e| format!("Блокировка безопасности ({}): {e}", file.filename))?;
+            }
+        }
+        let computed_sha512 = sha512_hex(&bytes);
 
         let target_path = m_dir.join(&file.filename);
         let tmp_path = m_dir.join(format!("{}.{}.part", file.filename, Uuid::new_v4().simple()));
@@ -316,6 +343,7 @@ pub async fn install_mod_with_deps(
             version_number: chosen.version_number.clone(),
             icon_url: project.icon_url.clone(),
             description: Some(project.description.clone()),
+            sha512: Some(computed_sha512),
         });
 
         // Persist metadata incrementally so partial installs are not lost if a dependency fails
@@ -456,4 +484,105 @@ pub fn delete_mod(data_dir: &Path, profile_id: &str, file_name: &str) -> Result<
     let _ = save_mod_meta(data_dir, profile_id, &meta);
 
     Ok(())
+}
+
+pub fn audit_profile_mods(
+    data_dir: &Path,
+    folder_key: &str,
+    profile_id: &str,
+) -> Result<ModAuditReport, String> {
+    let m_dir = mods_dir(data_dir, folder_key);
+    if !m_dir.exists() {
+        return Ok(ModAuditReport {
+            profile_id: profile_id.to_string(),
+            total: 0,
+            verified: 0,
+            unverified: 0,
+            tampered: 0,
+            entries: Vec::new(),
+        });
+    }
+
+    let meta = load_mod_meta(data_dir, folder_key);
+    let meta_by_file: HashMap<String, ModMetaEntry> = meta
+        .into_iter()
+        .map(|m| (m.file_name.clone(), m))
+        .collect();
+
+    let mut entries = Vec::new();
+    let mut verified = 0usize;
+    let mut unverified = 0usize;
+    let mut tampered = 0usize;
+
+    let read_dir = fs::read_dir(&m_dir).map_err(|e| format!("Failed to read mods folder: {e}"))?;
+    for item in read_dir.flatten() {
+        let path = item.path();
+        if !path.is_file() {
+            continue;
+        }
+        let Some(raw_name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let base_jar = if raw_name.ends_with(".jar") {
+            raw_name
+        } else if let Some(stripped) = raw_name.strip_suffix(".disabled") {
+            if stripped.ends_with(".jar") {
+                stripped
+            } else {
+                continue;
+            }
+        } else {
+            continue;
+        };
+
+        let size_bytes = item.metadata().map(|m| m.len()).unwrap_or(0);
+        let actual_hash = sha512_file(&path)?;
+        let sha512_short = actual_hash[..actual_hash.len().min(16)].to_string();
+
+        let (name, status, expected_sha512_short) = match meta_by_file.get(base_jar) {
+            Some(m) => {
+                if let Some(expected) = m.sha512.as_deref().filter(|s| !s.is_empty()) {
+                    let exp_short = expected[..expected.len().min(16)].to_string();
+                    if actual_hash.eq_ignore_ascii_case(expected) {
+                        verified += 1;
+                        (m.name.clone(), "verified".to_string(), Some(exp_short))
+                    } else {
+                        tampered += 1;
+                        (m.name.clone(), "tampered".to_string(), Some(exp_short))
+                    }
+                } else {
+                    unverified += 1;
+                    (m.name.clone(), "unverified".to_string(), None)
+                }
+            }
+            None => {
+                unverified += 1;
+                (
+                    base_jar.strip_suffix(".jar").unwrap_or(base_jar).to_string(),
+                    "unverified".to_string(),
+                    None,
+                )
+            }
+        };
+
+        entries.push(ModAuditEntry {
+            file_name: raw_name.to_string(),
+            name,
+            status,
+            sha512_short,
+            expected_sha512_short,
+            size_bytes,
+        });
+    }
+
+    entries.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+
+    Ok(ModAuditReport {
+        profile_id: profile_id.to_string(),
+        total: entries.len(),
+        verified,
+        unverified,
+        tampered,
+        entries,
+    })
 }

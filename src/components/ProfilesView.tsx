@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { api } from "../api";
 import campfireHeroImg from "../assets/campfire-hero.jpg";
+import { useI18n } from "../i18n";
 import type {
   GameStatusEvent,
   JavaRecommendation,
@@ -44,11 +45,11 @@ function formatDownloads(n: number): string {
   return String(n);
 }
 
-function formatLastPlayed(iso: string | null): string {
-  if (!iso) return "Ещё не запускалась";
+function formatLastPlayed(iso: string | null, lang: "en" | "ru"): string {
+  if (!iso) return lang === "ru" ? "Ещё не запускалась" : "Never played yet";
   const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "Недавно";
-  return d.toLocaleDateString("ru-RU", {
+  if (Number.isNaN(d.getTime())) return lang === "ru" ? "Недавно" : "Recently";
+  return d.toLocaleDateString(lang === "ru" ? "ru-RU" : "en-US", {
     day: "numeric",
     month: "short",
     hour: "2-digit",
@@ -96,6 +97,7 @@ export const ProfilesView = memo(function ProfilesView({
   onDelete,
   onToast,
 }: Props) {
+  const { lang, t } = useI18n();
   const [quickCreating, setQuickCreating] = useState<"fabric" | "vanilla" | null>(
     null
   );
@@ -289,13 +291,10 @@ export const ProfilesView = memo(function ProfilesView({
           <div className="hero-stage-content hero-left-col">
             <div className="hero-kicker">
               <Flame size={13} />
-              ДОБРО ПОЖАЛОВАТЬ В CAMPFIRE
+              {t("profiles.welcomeKicker")}
             </div>
-            <h1 className="hero-stage-title">Разожги свой мир Minecraft</h1>
-            <p className="hero-stage-desc">
-              Создай сборку за один клик — лаунчер сам скачает последнюю версию
-              Minecraft, настроит Fabric и откроет каталог модов Modrinth.
-            </p>
+            <h1 className="hero-stage-title">{t("profiles.welcomeTitle")}</h1>
+            <p className="hero-stage-desc">{t("profiles.welcomeDesc")}</p>
             <div className="hero-stage-actions">
               <button
                 className="btn btn-primary btn-lg"
@@ -307,7 +306,7 @@ export const ProfilesView = memo(function ProfilesView({
                 ) : (
                   <Sparkles size={17} />
                 )}
-                Быстрый старт с Fabric
+                {t("profiles.quickFabric")}
               </button>
             </div>
           </div>
@@ -315,8 +314,8 @@ export const ProfilesView = memo(function ProfilesView({
 
         <div>
           <div className="section-head">
-            <h2 className="section-title">Другие варианты</h2>
-            <span className="section-meta">Выбор конфигурации</span>
+            <h2 className="section-title">{t("profiles.otherOptions")}</h2>
+            <span className="section-meta">{t("profiles.chooseConfig")}</span>
           </div>
 
           <div className="presets-grid presets-two">
@@ -333,11 +332,9 @@ export const ProfilesView = memo(function ProfilesView({
                   <Compass size={22} />
                 )}
               </div>
-              <div className="preset-title">Vanilla — чистый Minecraft</div>
-              <div className="preset-desc">
-                Последний официальный релиз Mojang без модов и лишних загрузчиков.
-              </div>
-              <span className="preset-cta">Создать автоматически →</span>
+              <div className="preset-title">{t("profiles.vanillaTitle")}</div>
+              <div className="preset-desc">{t("profiles.vanillaDesc")}</div>
+              <span className="preset-cta">{t("profiles.createAuto")}</span>
             </button>
 
             <button
@@ -349,11 +346,9 @@ export const ProfilesView = memo(function ProfilesView({
               <div className="preset-icon custom">
                 <Plus size={22} />
               </div>
-              <div className="preset-title">Конструктор сборки</div>
-              <div className="preset-desc">
-                Выбери любую конкретную версию, снапшот, загрузчик и цвет эмблемы.
-              </div>
-              <span className="preset-cta">Настроить вручную →</span>
+              <div className="preset-title">{t("profiles.builderTitle")}</div>
+              <div className="preset-desc">{t("profiles.builderDesc")}</div>
+              <span className="preset-cta">{t("profiles.configureManual")}</span>
             </button>
           </div>
         </div>
@@ -387,12 +382,12 @@ export const ProfilesView = memo(function ProfilesView({
             </span>
             {isModdable && (
               <span className="hero-pill">
-                <Package size={12} /> {modCount} модов
+                <Package size={12} /> {modCount} {t("profiles.modsCount")}
               </span>
             )}
             {activeProfile.javaPath ? (
-              <span className="hero-pill" title={`Java профиля: ${activeProfile.javaPath}`}>
-                <Coffee size={12} /> Своя Java
+              <span className="hero-pill" title={activeProfile.javaPath}>
+                <Coffee size={12} /> {t("profiles.customJava")}
               </span>
             ) : (
               javaRec && (
@@ -411,7 +406,7 @@ export const ProfilesView = memo(function ProfilesView({
                   )}
                   {javaRec.selected?.majorVersion
                     ? `Java ${javaRec.selected.majorVersion}`
-                    : `Нужна Java ${javaRec.requiredMajor}`}
+                    : `${t("profiles.needJava")} ${javaRec.requiredMajor}`}
                 </span>
               )
             )}
@@ -428,7 +423,7 @@ export const ProfilesView = memo(function ProfilesView({
               <h1 className="hero-stage-title">{activeProfile.name}</h1>
               <div className="hero-last-played">
                 <Clock size={13} />
-                {formatLastPlayed(activeProfile.lastPlayed)}
+                {formatLastPlayed(activeProfile.lastPlayed, lang)}
               </div>
             </div>
           </div>
@@ -437,12 +432,12 @@ export const ProfilesView = memo(function ProfilesView({
             {isActiveRunning ? (
               <button className="btn btn-danger btn-lg" onClick={onStop}>
                 <Square size={16} />
-                Остановить
+                {t("common.stop")}
               </button>
             ) : isActivePreparing ? (
               <button className="btn btn-glass btn-lg" disabled>
                 <Loader2 size={17} className="spin" />
-                Подготовка...
+                {t("common.preparing")}
               </button>
             ) : (
               <button
@@ -451,7 +446,7 @@ export const ProfilesView = memo(function ProfilesView({
                 onClick={() => onLaunch(activeProfile)}
               >
                 <Play size={18} fill="currentColor" />
-                Играть
+                {t("common.play")}
               </button>
             )}
 
@@ -461,7 +456,7 @@ export const ProfilesView = memo(function ProfilesView({
                 onClick={() => onOpenMods(activeProfile)}
               >
                 <Package size={16} />
-                Моды
+                {t("common.mods")}
               </button>
             )}
 
@@ -493,7 +488,7 @@ export const ProfilesView = memo(function ProfilesView({
               }}
             >
               <Trash2 size={16} />
-              {confirmDeleteId === activeProfile.id && "Удалить?"}
+              {confirmDeleteId === activeProfile.id && t("common.delete")}
             </button>
           </div>
         </div>
@@ -503,8 +498,10 @@ export const ProfilesView = memo(function ProfilesView({
       {profiles.length > 1 && (
         <div>
           <div className="section-head">
-            <h2 className="section-title">Твои сборки</h2>
-            <span className="section-meta">{profiles.length} шт.</span>
+            <h2 className="section-title">{t("profiles.yourBuilds")}</h2>
+            <span className="section-meta">
+              {profiles.length} {t("profiles.pcs")}
+            </span>
           </div>
 
           <div className="library-grid">
@@ -570,14 +567,14 @@ export const ProfilesView = memo(function ProfilesView({
         <div>
           <div className="section-head">
             <h2 className="section-title">
-              Популярные моды для {activeProfile.mcVersion}
+              {t("profiles.trendingFor")} {activeProfile.mcVersion}
             </h2>
             <button
               className="btn btn-ghost"
               style={{ fontSize: 12.5 }}
               onClick={() => onOpenMods(activeProfile)}
             >
-              Весь каталог →
+              {t("profiles.fullCatalog")}
             </button>
           </div>
 
@@ -590,7 +587,7 @@ export const ProfilesView = memo(function ProfilesView({
                 fontSize: 13,
               }}
             >
-              <Loader2 size={15} className="spin" /> Подбираем популярные моды...
+              <Loader2 size={15} className="spin" /> {t("profiles.loadingTrending")}
             </div>
           ) : trendingMods.length === 0 ? (
             <div
@@ -600,7 +597,7 @@ export const ProfilesView = memo(function ProfilesView({
                 padding: "8px 2px",
               }}
             >
-              Для версии {activeProfile.mcVersion} пока нет модов в каталоге Modrinth.
+              {t("profiles.noTrending")}
             </div>
           ) : (
             <div className="quick-mods-grid">
@@ -626,7 +623,7 @@ export const ProfilesView = memo(function ProfilesView({
                           {hit.title}
                         </div>
                         <div className="quick-mod-dl">
-                          {formatDownloads(hit.downloads)} скачиваний
+                          {formatDownloads(hit.downloads)} {t("profiles.downloads")}
                         </div>
                       </div>
                     </div>
@@ -639,7 +636,7 @@ export const ProfilesView = memo(function ProfilesView({
                           disabled
                         >
                           <Check size={14} />
-                          Установлен
+                          {t("common.installed")}
                         </button>
                       ) : (
                         <button
@@ -653,7 +650,7 @@ export const ProfilesView = memo(function ProfilesView({
                           ) : (
                             <Download size={14} />
                           )}
-                          {isInstalling ? "Установка..." : "Установить"}
+                          {isInstalling ? t("common.installing") : t("common.install")}
                         </button>
                       )}
                     </div>

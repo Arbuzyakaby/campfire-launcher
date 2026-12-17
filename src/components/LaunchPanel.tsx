@@ -8,6 +8,7 @@ import {
   Terminal,
 } from "lucide-react";
 import type { GameStatusEvent, LaunchProgress, Profile } from "../types";
+import { useI18n } from "../i18n";
 
 interface LaunchPanelProps {
   gameStatus: GameStatusEvent;
@@ -16,13 +17,6 @@ interface LaunchPanelProps {
   onOpenConsole: () => void;
   onStop: () => void;
 }
-
-const PIPELINE_STEPS = [
-  { id: "profile", label: "Профиль" },
-  { id: "libs", label: "Библиотеки" },
-  { id: "assets", label: "Ресурсы" },
-  { id: "launch", label: "Запуск" },
-];
 
 function inferStepIndex(stage: string | undefined): number {
   if (!stage) return 0;
@@ -60,6 +54,7 @@ export const LaunchPanel = memo(function LaunchPanel({
   onOpenConsole,
   onStop,
 }: LaunchPanelProps) {
+  const { t } = useI18n();
   const [collapsed, setCollapsed] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
 
@@ -86,7 +81,7 @@ export const LaunchPanel = memo(function LaunchPanel({
         <span className="status-dot" />
         <div className="status-running-info">
           <span className="status-running-title">
-            Игра запущена: {profile?.name ?? "Minecraft"}
+            {t("launch.running")} {profile?.name ?? "Minecraft"}
           </span>
           {profile && (
             <span className="status-running-meta">
@@ -101,7 +96,7 @@ export const LaunchPanel = memo(function LaunchPanel({
           onClick={onOpenConsole}
         >
           <Terminal size={14} />
-          Логи
+          {t("launch.logs")}
         </button>
         <button
           type="button"
@@ -110,13 +105,13 @@ export const LaunchPanel = memo(function LaunchPanel({
           onClick={onStop}
         >
           <Square size={13} />
-          Остановить
+          {t("common.stop")}
         </button>
       </div>
     );
   }
 
-  const stageText = progress?.stage || "Подготовка к запуску...";
+  const stageText = progress?.stage || t("launch.preparing");
   const hasCounts = Boolean(progress && progress.total > 0);
   const percent = hasCounts ? Math.round(progress!.percent) : 0;
   const activeStep = inferStepIndex(progress?.stage);
@@ -184,7 +179,7 @@ export const LaunchPanel = memo(function LaunchPanel({
             onClick={onOpenConsole}
           >
             <Terminal size={13} />
-            Консоль
+            {t("launch.console")}
           </button>
           <button
             type="button"
@@ -208,8 +203,8 @@ export const LaunchPanel = memo(function LaunchPanel({
           <div className="launch-progress-meta">
             <span>
               {hasCounts
-                ? `Файлов: ${progress!.current} из ${progress!.total}`
-                : "Определение параметров и файлов..."}
+                ? `${t("launch.files")} ${progress!.current} ${t("launch.of")} ${progress!.total}`
+                : t("launch.resolving")}
             </span>
             <span className="launch-percent-text">
               {hasCounts ? `${percent}%` : "..."}
@@ -219,7 +214,12 @@ export const LaunchPanel = memo(function LaunchPanel({
       </div>
 
       <div className="launch-steps">
-        {PIPELINE_STEPS.map((step, idx) => {
+        {[
+          { id: "profile", label: t("launch.step.profile") },
+          { id: "libs", label: t("launch.step.libs") },
+          { id: "assets", label: t("launch.step.assets") },
+          { id: "launch", label: t("launch.step.launch") },
+        ].map((step, idx) => {
           const isDone = idx < activeStep;
           const isActive = idx === activeStep;
           return (

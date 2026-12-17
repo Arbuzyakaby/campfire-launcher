@@ -7,8 +7,10 @@ import type {
   LauncherSettings,
   LoaderType,
   McVersionSummary,
+  ModAuditReport,
   ModrinthSearchResponse,
   Profile,
+  SecurityStatus,
   UpdateInfo,
 } from "./types";
 
@@ -68,6 +70,18 @@ export const api = {
 
   getAppVersion: () => invoke<string>("get_app_version"),
   checkForUpdates: () => invoke<UpdateInfo>("check_for_updates"),
-  installUpdate: (downloadUrl: string, assetName: string) =>
-    invoke<void>("install_update", { downloadUrl, assetName }),
+  installUpdate: (
+    downloadUrl: string,
+    assetName: string,
+    checksumsUrl?: string | null
+  ) =>
+    invoke<void>("install_update", {
+      downloadUrl,
+      assetName,
+      checksumsUrl: checksumsUrl ?? null,
+    }),
+
+  getSecurityStatus: () => invoke<SecurityStatus>("get_security_status"),
+  auditProfileMods: (profileId: string) =>
+    invoke<ModAuditReport>("audit_profile_mods", { profileId }),
 };
