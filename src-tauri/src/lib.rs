@@ -72,13 +72,13 @@ fn save_mc_versions_disk_cache(list: &[McVersionSummary]) {
     }
 }
 
-async fn resolve_folder_key(state: &AppState, profile_id: &str) -> String {
+async fn resolve_folder_key(state: &AppState, profile_id: &str) -> Result<String, String> {
     let profiles = state.profiles.read().await;
     profiles
         .iter()
         .find(|p| p.id == profile_id)
         .map(|p| profile_folder_key(p).to_string())
-        .unwrap_or_else(|| profile_id.to_string())
+        .ok_or_else(|| "Профиль не найден".to_string())
 }
 
 #[tauri::command]
@@ -92,6 +92,10 @@ async fn update_settings(
     mut settings: LauncherSettings,
 ) -> Result<LauncherSettings, String> {
     settings.username = security::sanitize_username(&settings.username);
+    settings.ram_mb = settings.ram_mb.clamp(1024, 65536);
+    settings.download_concurrency = settings.download_concurrency.clamp(4, 64);
+    settings.window_width = settings.window_width.clamp(640, 3840);
+    settings.window_height = settings.window_height.clamp(480, 2160);
     security::validate_data_dir(std::path::Path::new(&settings.data_dir))?;
     if !settings.java_path.trim().is_empty() {
         security::validate_java_binary_path(&settings.java_path)?;
@@ -193,7 +197,7 @@ async fn delete_profile(
             .iter()
             .find(|p| p.id == profile_id)
             .map(|p| profile_folder_key(p).to_string())
-            .unwrap_or_else(|| profile_id.clone());
+            .ok_or_else(|| "Профиль не найден".to_string())?;
         profiles.retain(|p| p.id != profile_id);
         (profiles.clone(), folder_key)
     };
@@ -254,6 +258,7 @@ async fn get_fabric_loaders(
     state: State<'_, AppState>,
     mc_version: String,
 ) -> Result<Vec<String>, String> {
+    security::validate_version_id(&mc_version)?;
     {
         let cache = state.fabric_loaders_cache.read().await;
         if let Some((ts, list)) = cache.get(&mc_version) {
@@ -263,11 +268,13 @@ async fn get_fabric_loaders(
         }
     }
     let list = fetch_fabric_loaders(&state.http, &mc_version).await?;
-    state
-        .fabric_loaders_cache
-        .write()
-        .await
-        .insert(mc_version, (Instant::now(), list.clone()));
+    if !list.is_empty() {
+        state
+            .fabric_loaders_cache
+            .write()
+            .await
+            .insert(mc_version, (Instant::now(), list.clone()));
+    }
     Ok(list)
 }
 
@@ -276,6 +283,7 @@ async fn get_neoforge_loaders(
     state: State<'_, AppState>,
     mc_version: String,
 ) -> Result<Vec<String>, String> {
+    security::validate_version_id(&mc_version)?;
     {
         let cache = state.neoforge_loaders_cache.read().await;
         if let Some((ts, list)) = cache.get(&mc_version) {
@@ -285,11 +293,13 @@ async fn get_neoforge_loaders(
         }
     }
     let list = fetch_neoforge_loaders(&state.http, &mc_version).await?;
-    state
-        .neoforge_loaders_cache
-        .write()
-        .await
-        .insert(mc_version, (Instant::now(), list.clone()));
+    if !list.is_empty() {
+        state
+            .neoforge_loaders_cache
+            .write()
+            .await
+            .insert(mc_version, (Instant::now(), list.clone()));
+    }
     Ok(list)
 }
 
@@ -468,7 +478,7 @@ async fn get_installed_mods(
     profile_id: String,
 ) -> Result<Vec<InstalledMod>, String> {
     let data_dir = PathBuf::from(&state.settings.read().await.data_dir);
-    let folder_key = resolve_folder_key(&state, &profile_id).await;
+    let folder_key = resolve_folder_key(&state, &profile_id).await?;
     tokio::task::spawn_blocking(move || modrinth::list_installed_mods(&data_dir, &folder_key))
         .await
         .map_err(|e| e.to_string())?
@@ -481,7 +491,7 @@ async fn toggle_installed_mod(
     file_name: String,
 ) -> Result<bool, String> {
     let data_dir = PathBuf::from(&state.settings.read().await.data_dir);
-    let folder_key = resolve_folder_key(&state, &profile_id).await;
+    let folder_key = resolve_folder_key(&state, &profile_id).await?;
     tokio::task::spawn_blocking(move || modrinth::toggle_mod(&data_dir, &folder_key, &file_name))
         .await
         .map_err(|e| e.to_string())?
@@ -494,7 +504,7 @@ async fn delete_installed_mod(
     file_name: String,
 ) -> Result<(), String> {
     let data_dir = PathBuf::from(&state.settings.read().await.data_dir);
-    let folder_key = resolve_folder_key(&state, &profile_id).await;
+    let folder_key = resolve_folder_key(&state, &profile_id).await?;
     tokio::task::spawn_blocking(move || modrinth::delete_mod(&data_dir, &folder_key, &file_name))
         .await
         .map_err(|e| e.to_string())?
@@ -508,7 +518,7 @@ async fn open_folder(
 ) -> Result<(), String> {
     let data_dir = PathBuf::from(&state.settings.read().await.data_dir);
     let folder_key = match profile_id {
-        Some(pid) => Some(resolve_folder_key(&state, &pid).await),
+        Some(pid) => Some(resolve_folder_key(&state, &pid).await?),
         None => None,
     };
     tokio::task::spawn_blocking(move || -> Result<(), String> {
@@ -587,7 +597,7 @@ async fn audit_profile_mods(
     profile_id: String,
 ) -> Result<security::ModAuditReport, String> {
     let data_dir = PathBuf::from(&state.settings.read().await.data_dir);
-    let folder_key = resolve_folder_key(&state, &profile_id).await;
+    let folder_key = resolve_folder_key(&state, &profile_id).await?;
     let pid = profile_id.clone();
     tokio::task::spawn_blocking(move || modrinth::audit_profile_mods(&data_dir, &folder_key, &pid))
         .await

@@ -205,10 +205,17 @@ pub async fn fetch_fabric_loaders(
 }
 
 fn neoforge_prefix_for_mc(mc_version: &str) -> Option<String> {
+    // Reject pre-releases / RCs / snapshots with dashes (e.g. 1.21.1-rc1, 26.1-snapshot-1)
+    if mc_version.contains('-') {
+        return None;
+    }
     let parts: Vec<&str> = mc_version.split('.').collect();
     if parts.len() >= 2 && parts[0] == "1" {
         let major: u32 = parts[1].parse().ok()?;
-        let minor: u32 = parts.get(2).and_then(|s| s.parse().ok()).unwrap_or(0);
+        let minor: u32 = match parts.get(2) {
+            Some(s) => s.parse().ok()?,
+            None => 0,
+        };
         // NeoForge net.neoforged:neoforge supports MC 1.20.2+
         if major < 20 || (major == 20 && minor < 2) {
             return None;
@@ -216,10 +223,22 @@ fn neoforge_prefix_for_mc(mc_version: &str) -> Option<String> {
         Some(format!("{major}.{minor}."))
     } else if parts.len() >= 2 {
         // CalVer MC versions (e.g. 26.1 -> 26.1.)
-        Some(format!("{}.{}.", parts[0], parts[1]))
+        let year: u32 = parts[0].parse().ok()?;
+        let minor: u32 = parts[1].parse().ok()?;
+        Some(format!("{year}.{minor}."))
     } else {
         None
     }
+}
+
+fn parse_neoforge_sort_key(ver: &str) -> (bool, Vec<u64>, String) {
+    let is_stable = !ver.contains("-beta") && !ver.contains("-alpha");
+    let main_part = ver.split('-').next().unwrap_or(ver);
+    let nums: Vec<u64> = main_part
+        .split('.')
+        .map(|s| s.parse::<u64>().unwrap_or(0))
+        .collect();
+    (is_stable, nums, ver.to_string())
 }
 
 pub async fn fetch_neoforge_loaders(
@@ -231,7 +250,7 @@ pub async fn fetch_neoforge_loaders(
     };
 
     // Try BMCLAPI mirror first (fast & reliable where maven.neoforged.net is blocked),
-    // then fall back to official NeoForge Maven API with a short timeout.
+    // then fall back to official NeoForge Maven API if BMCLAPI fails or returns empty.
     let bmcl_url = format!("{BMCLAPI_NEOFORGE_LIST}/{mc_version}");
     let mut raw_versions: Option<Vec<String>> = None;
 
@@ -243,7 +262,14 @@ pub async fn fetch_neoforge_loaders(
     {
         if resp.status().is_success() {
             if let Ok(entries) = resp.json::<Vec<BmclNeoForgeEntry>>().await {
-                raw_versions = Some(entries.into_iter().map(|e| e.version).collect());
+                let filtered: Vec<String> = entries
+                    .into_iter()
+                    .map(|e| e.version)
+                    .filter(|v| v.starts_with(&prefix))
+                    .collect();
+                if !filtered.is_empty() {
+                    raw_versions = Some(filtered);
+                }
             }
         }
     }
@@ -276,20 +302,11 @@ pub async fn fetch_neoforge_loaders(
         );
     }
 
-    let matching: Vec<String> = raw_versions.unwrap_or_default().into_iter().rev().collect();
+    let mut matching = raw_versions.unwrap_or_default();
+    matching.sort_by(|a, b| parse_neoforge_sort_key(b).cmp(&parse_neoforge_sort_key(a)));
+    matching.dedup();
 
-    let mut stable: Vec<String> = matching
-        .iter()
-        .filter(|v| !v.contains("-beta") && !v.contains("-alpha"))
-        .cloned()
-        .collect();
-    let unstable: Vec<String> = matching
-        .into_iter()
-        .filter(|v| v.contains("-beta") || v.contains("-alpha"))
-        .collect();
-    stable.extend(unstable);
-
-    Ok(stable)
+    Ok(matching)
 }
 
 fn current_os_name() -> &'static str {
@@ -742,16 +759,24 @@ fn extract_zip_prefix(archive_path: &Path, prefix: &str, dest_dir: &Path) -> Res
     let mut archive = zip::ZipArchive::new(file)
         .map_err(|e| format!("Ошибка чтения ZIP {}: {e}", archive_path.display()))?;
 
+    if archive.len() > MAX_ZIP_ENTRIES {
+        return Err("Security block: installer archive contains too many entries".to_string());
+    }
+
+    let mut total_bytes: u64 = 0;
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
         if entry.is_dir() {
             continue;
         }
-        let name = entry.name().replace('\\', "/");
-        if !name.starts_with(prefix) {
+        let Some(enclosed) = entry.enclosed_name() else {
+            return Err("Security block: Zip Slip detected in installer archive".to_string());
+        };
+        let name = enclosed.to_string_lossy().replace('\\', "/");
+        let Some(rest) = name.strip_prefix(prefix) else {
             continue;
-        }
-        let rel = name.trim_start_matches(prefix).trim_start_matches('/');
+        };
+        let rel = rest.trim_start_matches('/');
         if rel.is_empty() || rel.contains("..") {
             continue;
         }
@@ -762,8 +787,13 @@ fn extract_zip_prefix(archive_path: &Path, prefix: &str, dest_dir: &Path) -> Res
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
-        let mut out = fs::File::create(&target).map_err(|e| e.to_string())?;
-        std::io::copy(&mut entry, &mut out).map_err(|e| e.to_string())?;
+        let mut buf = Vec::new();
+        entry.read_to_end(&mut buf).map_err(|e| e.to_string())?;
+        total_bytes += buf.len() as u64;
+        if total_bytes > MAX_ZIP_TOTAL_BYTES {
+            return Err("Security block: installer archive exceeded safety size limit".to_string());
+        }
+        fs::write(&target, &buf).map_err(|e| e.to_string())?;
     }
     Ok(())
 }
@@ -817,6 +847,7 @@ async fn download_maven_fallback(
     let mut last_err = String::new();
     for base in bases {
         let url = format!("{}/{}", base.trim_end_matches('/'), rel_path);
+        validate_download_url(&url)?;
         match client.get(&url).send().await {
             Ok(resp) if resp.status().is_success() => match resp.bytes().await {
                 Ok(bytes) if !bytes.is_empty() => {
@@ -866,14 +897,38 @@ async fn install_and_load_neoforge(
     client_jar_path: &Path,
     java_bin: &str,
     concurrency: usize,
+    verify_hashes: bool,
 ) -> Result<Value, String> {
     let nf_dir = versions_dir.join(format!("neoforge-{nf_ver}"));
     let version_json_path = nf_dir.join(format!("neoforge-{nf_ver}.json"));
     let marker_path = nf_dir.join(".installed");
 
     if version_json_path.exists() && marker_path.exists() {
-        let txt = fs::read_to_string(&version_json_path).map_err(|e| e.to_string())?;
-        return serde_json::from_str(&txt).map_err(|e| e.to_string());
+        if let Ok(txt) = fs::read_to_string(&version_json_path) {
+            if let Ok(parsed) = serde_json::from_str::<Value>(&txt) {
+                // Verify that processor-generated local libraries (empty url) still exist on disk
+                let all_local_present = parsed
+                    .get("libraries")
+                    .and_then(|v| v.as_array())
+                    .map(|libs| {
+                        libs.iter().all(|lib| {
+                            if let Some(art) = lib.pointer("/downloads/artifact") {
+                                let url = art.get("url").and_then(|v| v.as_str()).unwrap_or("");
+                                if url.is_empty() {
+                                    if let Some(p) = art.get("path").and_then(|v| v.as_str()) {
+                                        return libraries_dir.join(p).exists();
+                                    }
+                                }
+                            }
+                            true
+                        })
+                    })
+                    .unwrap_or(true);
+                if all_local_present {
+                    return Ok(parsed);
+                }
+            }
+        }
     }
 
     fs::create_dir_all(&nf_dir).map_err(|e| e.to_string())?;
@@ -896,12 +951,12 @@ async fn install_and_load_neoforge(
     .await?;
     emit_progress(app, profile_id, "Скачивание установщика NeoForge...", 1, 1);
 
-    let _ = extract_zip_prefix(&installer_path, "maven/", libraries_dir);
+    extract_zip_prefix(&installer_path, "maven/", libraries_dir)?;
 
     let version_bytes = read_zip_entry_bytes(&installer_path, "version.json")?;
     let version_json: Value = serde_json::from_slice(&version_bytes)
         .map_err(|e| format!("Ошибка разбора version.json NeoForge: {e}"))?;
-    fs::write(&version_json_path, &version_bytes).map_err(|e| e.to_string())?;
+    write_atomic(&version_json_path, &version_bytes)?;
 
     let install_bytes = read_zip_entry_bytes(&installer_path, "install_profile.json")?;
     let install_profile: Value = serde_json::from_slice(&install_bytes)
@@ -921,7 +976,11 @@ async fn install_and_load_neoforge(
                             url: url_str.to_string(),
                             path: local_path,
                             expected_size: artifact.get("size").and_then(|v| v.as_u64()),
-                            expected_sha1: artifact.get("sha1").and_then(|v| v.as_str()).map(|s| s.to_string()),
+                            expected_sha1: if verify_hashes {
+                                artifact.get("sha1").and_then(|v| v.as_str()).map(|s| s.to_string())
+                            } else {
+                                None
+                            },
                         });
                     } else if !local_path.exists() {
                         fallback_libs.push((p_str.to_string(), local_path));
@@ -994,8 +1053,14 @@ async fn install_and_load_neoforge(
                 } else {
                     raw.to_string()
                 }
+            } else if raw.starts_with('\'') && raw.ends_with('\'') && raw.len() >= 2 {
+                // NeoForge/Forge install_profile.json wraps string literals in single quotes
+                raw[1..raw.len() - 1].to_string()
             } else if raw.starts_with('/') {
                 let rel = raw.trim_start_matches('/');
+                if rel.contains("..") {
+                    return Err(format!("Security block: unsafe data path '{raw}' in NeoForge installer"));
+                }
                 let out_path = extract_data_dir.join(rel);
                 if !out_path.exists() {
                     let bytes = read_zip_entry_bytes(&installer_path, rel)?;
@@ -1126,7 +1191,7 @@ async fn install_and_load_neoforge(
         total_procs.max(1),
         total_procs.max(1),
     );
-    fs::write(&marker_path, format!("neoforge-{nf_ver}")).map_err(|e| e.to_string())?;
+    write_atomic(&marker_path, format!("neoforge-{nf_ver}").as_bytes())?;
     Ok(version_json)
 }
 
@@ -1215,6 +1280,7 @@ pub async fn launch_profile(
             .find(|v| v.id == profile.mc_version)
             .ok_or_else(|| format!("Версия Minecraft {} не найдена", profile.mc_version))?;
 
+        validate_download_url(&ver.url)?;
         let ver_resp = client
             .get(&ver.url)
             .send()
@@ -1310,6 +1376,9 @@ pub async fn launch_profile(
         }
         fallback
     };
+
+    // Validate Java binary early (before any NeoForge installer processors execute it)
+    validate_java_binary_path(&java_bin)?;
 
     // 2. Prepare Client JAR, Asset Index, and Loader JSON in parallel!
     let client_jar_path = versions_dir
@@ -1462,6 +1531,7 @@ pub async fn launch_profile(
                 &client_jar_path,
                 &java_bin,
                 concurrency,
+                verify_hashes,
             )
             .await?;
             Some(nj)
@@ -1528,10 +1598,15 @@ pub async fn launch_profile(
                 }
 
                 if let Some(name) = lib.get("name").and_then(|v| v.as_str()) {
+                    let default_maven = if profile.loader == LoaderType::Neoforge {
+                        NEOFORGE_MAVEN_BASE
+                    } else {
+                        "https://maven.fabricmc.net/"
+                    };
                     let base_url = lib
                         .get("url")
                         .and_then(|v| v.as_str())
-                        .unwrap_or("https://maven.fabricmc.net/");
+                        .unwrap_or(default_maven);
                     if let Some((rel_path, key)) = maven_to_path(name) {
                         if seen_artifacts.insert(key) {
                             let full_url = format!("{}/{}", base_url.trim_end_matches('/'), rel_path);
@@ -1671,8 +1746,12 @@ pub async fn launch_profile(
         .map_err(|e| format!("Ошибка задачи извлечения natives: {e}"))??;
     }
 
-    // Add client jar to classpath
-    classpath_entries.push(client_jar_path);
+    // Add vanilla client jar to classpath for Vanilla & Fabric.
+    // NeoForge 1.20.2+ loads its own patched SRG/extra client JARs via BootstrapLauncher/FML;
+    // putting vanilla <mc_version>.jar on -cp causes JPMS split-package ResolutionException crashes.
+    if profile.loader != LoaderType::Neoforge {
+        classpath_entries.push(client_jar_path);
+    }
 
     // 5. Verify & Download Assets (parallel multi-core check)
     let asset_index_text = tokio::fs::read_to_string(&asset_index_path)
@@ -1854,6 +1933,17 @@ pub async fn launch_profile(
 
     if let Some(lj) = &loader_json {
         collect_args(lj.pointer("/arguments/jvm"), &vars, &mut jvm_args);
+    }
+
+    // Ensure NeoForge's -DignoreList also includes the vanilla <mc_version>.jar just in case
+    if profile.loader == LoaderType::Neoforge {
+        let vanilla_jar_name = format!("{}.jar", profile.mc_version);
+        for arg in &mut jvm_args {
+            if arg.starts_with("-DignoreList=") && !arg.contains(&vanilla_jar_name) {
+                arg.push(',');
+                arg.push_str(&vanilla_jar_name);
+            }
+        }
     }
 
     let main_class = loader_json

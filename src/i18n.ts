@@ -202,6 +202,40 @@ const RU = {
   "toast.logsCopied": "Логи скопированы в буфер",
   "toast.newVersion": "Доступна новая версия",
   "toast.latestInstalled": "Установлена последняя версия",
+
+  // ConsoleView
+  "console.all": "Все",
+  "console.copy": "Копировать",
+  "console.clear": "Очистить",
+  "console.lines": "строк",
+  "console.empty": "Логи появятся здесь после запуска игры...",
+
+  // ModsView
+  "mods.needModdedTitle": "Нужна сборка с модами",
+  "mods.needModdedDesc": "Чтобы устанавливать моды из каталога Modrinth, сначала создай сборку с загрузчиком Fabric или NeoForge.",
+  "mods.createInstance": "Создать сборку",
+  "mods.catalog": "Каталог Modrinth",
+  "mods.installedTab": "Установленные",
+  "mods.searchPlaceholder": "Поиск модов (Sodium, Iris, Lithium, JEI...)",
+  "mods.sort.downloads": "По скачиваниям",
+  "mods.sort.relevance": "По релевантности",
+  "mods.sort.follows": "Популярные",
+  "mods.sort.updated": "Недавно обновлённые",
+  "mods.sort.newest": "Новые",
+  "mods.searching": "Поиск модов в Modrinth...",
+  "mods.nothingFound": "Ничего не найдено",
+  "mods.nothingFoundDesc": "Попробуй изменить запрос или проверь, есть ли моды для версии",
+  "mods.by": "от",
+  "mods.loadMore": "Загрузить ещё",
+  "mods.loadingInstalled": "Загрузка списка модов...",
+  "mods.noModsTitle": "Модов пока нет",
+  "mods.noModsDesc": "Перейди во вкладку «Каталог Modrinth» и установи нужные моды в один клик, или просто закинь .jar файлы в папку mods.",
+  "mods.openCatalog": "Открыть каталог Modrinth",
+  "mods.disable": "Отключить мод",
+  "mods.enable": "Включить мод",
+  "mods.deleteMod": "Удалить мод",
+  "common.kb": "КБ",
+  "common.downloading": "Скачивание...",
 } as const;
 
 export type TranslationKey = keyof typeof RU;
@@ -377,6 +411,40 @@ const EN: Record<TranslationKey, string> = {
   "toast.logsCopied": "Logs copied to clipboard",
   "toast.newVersion": "New version available:",
   "toast.latestInstalled": "Already on the latest version:",
+
+  // ConsoleView
+  "console.all": "All",
+  "console.copy": "Copy",
+  "console.clear": "Clear",
+  "console.lines": "lines",
+  "console.empty": "Logs will appear here after launching Minecraft...",
+
+  // ModsView
+  "mods.needModdedTitle": "Modded instance required",
+  "mods.needModdedDesc": "To install mods from Modrinth, create a Fabric or NeoForge instance first.",
+  "mods.createInstance": "Create Instance",
+  "mods.catalog": "Modrinth Catalog",
+  "mods.installedTab": "Installed",
+  "mods.searchPlaceholder": "Search mods (Sodium, Iris, Lithium, JEI...)",
+  "mods.sort.downloads": "Most downloaded",
+  "mods.sort.relevance": "Relevance",
+  "mods.sort.follows": "Most followed",
+  "mods.sort.updated": "Recently updated",
+  "mods.sort.newest": "Newest",
+  "mods.searching": "Searching Modrinth...",
+  "mods.nothingFound": "Nothing found",
+  "mods.nothingFoundDesc": "Try another query or check if mods exist for",
+  "mods.by": "by",
+  "mods.loadMore": "Load more",
+  "mods.loadingInstalled": "Loading installed mods...",
+  "mods.noModsTitle": "No mods installed yet",
+  "mods.noModsDesc": "Switch to the Modrinth Catalog tab to install mods in one click, or drop .jar files into the mods folder.",
+  "mods.openCatalog": "Open Modrinth Catalog",
+  "mods.disable": "Disable mod",
+  "mods.enable": "Enable mod",
+  "mods.deleteMod": "Delete mod",
+  "common.kb": "KB",
+  "common.downloading": "Downloading...",
 };
 
 export const I18nContext = createContext<{

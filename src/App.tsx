@@ -58,7 +58,7 @@ export default function App() {
   const [progress, setProgress] = useState<LaunchProgress | null>(null);
   const [logs, setLogs] = useState<GameLogEvent[]>([]);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
-  const [appVersion, setAppVersion] = useState("1.4.0");
+  const [appVersion, setAppVersion] = useState("1.5.0");
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [updateDismissed, setUpdateDismissed] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
@@ -127,6 +127,13 @@ export default function App() {
       .catch((e) => addToast("error", String(e)));
   }, [addToast]);
 
+  const lang = useMemo(
+    () => resolveLanguage(settings?.language),
+    [settings?.language]
+  );
+  const t = useMemo(() => createTranslator(lang), [lang]);
+  const i18nValue = useMemo(() => ({ lang, t }), [lang, t]);
+
   const handleCheckUpdates = useCallback(
     async (silent = false) => {
       setCheckingUpdate(true);
@@ -136,10 +143,10 @@ export default function App() {
         if (info.hasUpdate) {
           setUpdateDismissed(false);
           if (!silent) {
-            addToast("info", `Доступна новая версия v${info.latestVersion}`);
+            addToast("info", `${t("toast.newVersion")} v${info.latestVersion}`);
           }
         } else if (!silent) {
-          addToast("success", `Установлена последняя версия v${info.currentVersion}`);
+          addToast("success", `${t("toast.latestInstalled")} v${info.currentVersion}`);
         }
       } catch (e) {
         if (!silent) {
@@ -149,14 +156,14 @@ export default function App() {
         setCheckingUpdate(false);
       }
     },
-    [addToast]
+    [addToast, t]
   );
 
   const handleInstallUpdate = useCallback(async () => {
     if (!updateInfo?.downloadUrl || !updateInfo.assetName) return;
     setInstallingUpdate(true);
     setUpdateProgress({
-      stage: "Запуск обновления...",
+      stage: t("launch.preparing"),
       downloadedBytes: 0,
       totalBytes: updateInfo.assetSize ?? 0,
       percent: 0,
@@ -172,10 +179,13 @@ export default function App() {
       setUpdateProgress(null);
       addToast("error", String(e));
     }
-  }, [updateInfo, addToast]);
+  }, [updateInfo, addToast, t]);
 
-  // Silent update check on startup
+  // Silent update check once on startup
+  const didInitialUpdateCheckRef = useRef(false);
   useEffect(() => {
+    if (didInitialUpdateCheckRef.current) return;
+    didInitialUpdateCheckRef.current = true;
     const timer = window.setTimeout(() => {
       handleCheckUpdates(true);
     }, 1800);
@@ -272,14 +282,14 @@ export default function App() {
     if (clean !== settings.username) {
       try {
         await handleSaveSettings({ ...settings, username: clean });
-        addToast("info", `Ник изменён на ${clean}`);
+        addToast("info", `${t("toast.nickChanged")} ${clean}`);
       } catch (e) {
         addToast("error", String(e));
       }
     } else {
       setUsernameDraft(clean);
     }
-  }, [settings, usernameDraft, handleSaveSettings, addToast]);
+  }, [settings, usernameDraft, handleSaveSettings, addToast, t]);
 
   const handleLaunch = useCallback(
     async (profile: Profile) => {
@@ -317,12 +327,12 @@ export default function App() {
           }
           return rest;
         });
-        addToast("info", `Сборка «${profile.name}» удалена`);
+        addToast("info", `${t("toast.profileDeleted")} ${profile.name}`);
       } catch (e) {
         addToast("error", String(e));
       }
     },
-    [selectedProfileId, addToast]
+    [selectedProfileId, addToast, t]
   );
 
   const handleQuickCreate = useCallback(
@@ -374,12 +384,12 @@ export default function App() {
 
         setProfiles((prev) => [...prev, created]);
         setSelectedProfileId(created.id);
-        addToast("success", `Сборка «${created.name}» создана и готова к запуску`);
+        addToast("success", `${t("toast.profileCreated")} ${created.name}`);
       } catch (e) {
         addToast("error", String(e));
       }
     },
-    [addToast]
+    [addToast, t]
   );
 
   const handleOpenCreateModal = useCallback(() => setShowCreateModal(true), []);
@@ -389,9 +399,9 @@ export default function App() {
       setProfiles((prev) => [...prev, created]);
       setSelectedProfileId(created.id);
       setShowCreateModal(false);
-      addToast("success", `Сборка «${created.name}» создана`);
+      addToast("success", `${t("toast.profileCreated")} ${created.name}`);
     },
-    [addToast]
+    [addToast, t]
   );
   const handleCreateError = useCallback(
     (msg: string) => addToast("error", msg),
@@ -406,8 +416,8 @@ export default function App() {
   const handleOpenConsole = useCallback(() => setTab("console"), []);
   const handleClearLogs = useCallback(() => setLogs([]), []);
   const handleLogsCopied = useCallback(
-    () => addToast("info", "Логи скопированы в буфер"),
-    [addToast]
+    () => addToast("info", t("toast.logsCopied")),
+    [addToast, t]
   );
 
   const theme = settings?.theme ?? "dark";
@@ -461,13 +471,6 @@ export default function App() {
   const showUpdateBanner = Boolean(
     updateInfo?.hasUpdate && !updateDismissed && !showOnboarding
   );
-
-  const lang = useMemo(
-    () => resolveLanguage(settings?.language),
-    [settings?.language]
-  );
-  const t = useMemo(() => createTranslator(lang), [lang]);
-  const i18nValue = useMemo(() => ({ lang, t }), [lang, t]);
 
   useEffect(() => {
     document.documentElement.lang = lang;

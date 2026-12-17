@@ -136,10 +136,10 @@ pub fn verify_sha512(bytes: &[u8], expected: &str) -> Result<(), String> {
     if actual.eq_ignore_ascii_case(expected.trim()) {
         Ok(())
     } else {
+        let exp_short: String = expected.trim().chars().take(16).collect();
+        let act_short: String = actual.chars().take(16).collect();
         Err(format!(
-            "SHA-512 integrity mismatch (expected {}, got {})",
-            &expected.trim()[..expected.trim().len().min(16)],
-            &actual[..actual.len().min(16)]
+            "SHA-512 integrity mismatch (expected {exp_short}, got {act_short})"
         ))
     }
 }
@@ -248,7 +248,7 @@ pub fn validate_data_dir(dir: &Path) -> Result<(), String> {
         return Err("Data directory path cannot be empty".to_string());
     }
     let lower = s.replace('/', "\\").trim_end_matches('\\').to_ascii_lowercase();
-    let forbidden = [
+    let forbidden_exact = [
         "c:",
         "c:\\windows",
         "c:\\windows\\system32",
@@ -258,7 +258,14 @@ pub fn validate_data_dir(dir: &Path) -> Result<(), String> {
         "",
         "\\",
     ];
-    if forbidden.iter().any(|f| lower == *f) {
+    let forbidden_prefixes = [
+        "c:\\windows\\",
+        "c:\\program files\\",
+        "c:\\program files (x86)\\",
+    ];
+    if forbidden_exact.iter().any(|f| lower == *f)
+        || forbidden_prefixes.iter().any(|p| lower.starts_with(p))
+    {
         return Err(format!(
             "Security block: cannot use protected system directory '{s}' as launcher data folder"
         ));

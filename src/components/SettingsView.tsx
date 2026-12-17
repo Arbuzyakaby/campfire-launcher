@@ -103,7 +103,7 @@ export const SettingsView = memo(function SettingsView({
     setDraft(settings);
   }, [settings]);
 
-  // Load security status & cached Javas on mount
+  // Load cached Javas once on mount
   useEffect(() => {
     let active = true;
     setScanningJava(true);
@@ -116,6 +116,14 @@ export const SettingsView = memo(function SettingsView({
       .finally(() => {
         if (active) setScanningJava(false);
       });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Refresh security status when strictHashVerification changes
+  useEffect(() => {
+    let active = true;
     api
       .getSecurityStatus()
       .then((st) => {
@@ -197,13 +205,23 @@ export const SettingsView = memo(function SettingsView({
       const found = await api.detectJava(force);
       setDetectedJavas(found);
       if (found.length === 0) {
-        onToast("error", "Установленная Java не найдена автоматически");
+        onToast(
+          "error",
+          lang === "ru"
+            ? "Установленная Java не найдена автоматически"
+            : "No Java installation detected automatically"
+        );
       } else {
         setJavaCheck(found[0]);
         if (!draft.javaPath.trim()) {
           await applySave({ ...draft, javaPath: found[0].path });
         }
-        onToast("success", `Найдено установок Java: ${found.length}`);
+        onToast(
+          "success",
+          lang === "ru"
+            ? `Найдено установок Java: ${found.length}`
+            : `Detected Java installations: ${found.length}`
+        );
       }
     } catch (e) {
       onToast("error", String(e));
@@ -218,7 +236,10 @@ export const SettingsView = memo(function SettingsView({
       setJavaCheck(info);
       if (info.valid) {
         await applySave(draft);
-        onToast("success", `Java работает: ${info.version}`);
+        onToast(
+          "success",
+          lang === "ru" ? `Java работает: ${info.version}` : `Java OK: ${info.version}`
+        );
       } else {
         onToast("error", info.version);
       }
@@ -417,9 +438,9 @@ export const SettingsView = memo(function SettingsView({
               max={16384}
               step={512}
               value={draft.ramMb}
-              label="Выделенная оперативная память"
+              label={t("settings.ram.title")}
               displayValue={ramGbStr}
-              unit="ГБ"
+              unit={t("common.gb")}
               onChange={(val) => setDraft({ ...draft, ramMb: val })}
               onCommit={(val) => applySave({ ...draft, ramMb: val })}
             />
@@ -431,7 +452,7 @@ export const SettingsView = memo(function SettingsView({
                 max={16384}
                 step={512}
                 value={draft.ramMb}
-                valueText={`${ramGbStr} ГБ`}
+                valueText={`${ramGbStr} ${t("common.gb")}`}
                 ticks={RAM_TICKS}
                 onChange={(val) => setDraft({ ...draft, ramMb: val })}
                 onCommit={(val) => applySave({ ...draft, ramMb: val })}
@@ -448,7 +469,7 @@ export const SettingsView = memo(function SettingsView({
                     style={{ padding: "6px 12px", fontSize: 12.5 }}
                     onClick={() => applySave({ ...draft, ramMb: mb })}
                   >
-                    {mb / 1024} ГБ
+                    {mb / 1024} {t("common.gb")}
                   </button>
                 ))}
               </div>
@@ -653,9 +674,7 @@ export const SettingsView = memo(function SettingsView({
             !scanningJava && (
               <div className="java-hint-bar is-warn">
                 <XCircle size={15} />
-                <span>
-                  Java не найдена на ПК. Установите Eclipse Temurin 21 (или 17/8 для старых версий) и нажмите «Пересканировать».
-                </span>
+                <span>{t("settings.java.notFound")}</span>
               </div>
             )
           )}
@@ -828,7 +847,7 @@ export const SettingsView = memo(function SettingsView({
                 }
               />
               <div className="update-progress-meta">
-                <span>{updateProgress?.stage ?? "Скачивание..."}</span>
+                <span>{updateProgress?.stage ?? t("common.downloading")}</span>
                 <span>
                   {updateProgress && updateProgress.totalBytes > 0
                     ? `${Math.round(updateProgress.percent)}%`

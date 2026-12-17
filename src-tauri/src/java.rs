@@ -152,9 +152,13 @@ pub fn check_java_with_source(java_path: &str, source_hint: Option<&str>) -> Jav
             };
             let first_line = combined
                 .lines()
-                .next()
+                .map(str::trim)
+                .find(|l| {
+                    !l.is_empty()
+                        && !l.starts_with("Picked up ")
+                        && !l.starts_with("NOTE:")
+                })
                 .unwrap_or("Unknown Java")
-                .trim()
                 .to_string();
             let valid = output.status.success();
             let major_version = if valid {

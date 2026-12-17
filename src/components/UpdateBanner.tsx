@@ -20,11 +20,11 @@ interface Props {
   onDismiss: () => void;
 }
 
-function formatBytes(bytes: number): string {
+function formatBytes(bytes: number, mbLabel: string, kbLabel: string): string {
   if (bytes >= 1024 * 1024) {
-    return `${(bytes / (1024 * 1024)).toFixed(1)} МБ`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} ${mbLabel}`;
   }
-  return `${Math.max(1, Math.round(bytes / 1024))} КБ`;
+  return `${Math.max(1, Math.round(bytes / 1024))} ${kbLabel}`;
 }
 
 export const UpdateBanner = memo(function UpdateBanner({
@@ -57,7 +57,7 @@ export const UpdateBanner = memo(function UpdateBanner({
             </span>
             {updateInfo.assetSize ? (
               <span className="update-size-meta">
-                {formatBytes(updateInfo.assetSize)}
+                {formatBytes(updateInfo.assetSize, t("common.mb"), t("common.kb"))}
               </span>
             ) : null}
           </div>
@@ -128,11 +128,13 @@ export const UpdateBanner = memo(function UpdateBanner({
             value={hasTotal ? progress!.percent : undefined}
           />
           <div className="update-progress-meta">
-            <span>{progress?.stage ?? "Скачивание..."}</span>
+            <span>{progress?.stage ?? t("common.downloading")}</span>
             <span>
               {hasTotal
-                ? `${formatBytes(progress!.downloadedBytes)} / ${formatBytes(
-                    progress!.totalBytes
+                ? `${formatBytes(progress!.downloadedBytes, t("common.mb"), t("common.kb"))} / ${formatBytes(
+                    progress!.totalBytes,
+                    t("common.mb"),
+                    t("common.kb")
                   )} (${percent}%)`
                 : "..."}
             </span>

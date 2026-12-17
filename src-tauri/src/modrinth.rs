@@ -21,6 +21,19 @@ fn validate_file_name(file_name: &str) -> Result<(), String> {
     }
 }
 
+fn validate_project_id(id: &str) -> Result<(), String> {
+    let trimmed = id.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 64
+        || !trimmed
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+    {
+        return Err(format!("Некорректный идентификатор проекта Modrinth: {id}"));
+    }
+    Ok(())
+}
+
 const MODRINTH_API: &str = "https://api.modrinth.com/v2";
 
 #[derive(Deserialize)]
@@ -212,6 +225,7 @@ pub async fn install_mod_with_deps(
     let mut skipped_names = Vec::new();
 
     while let Some(pid) = queue.pop_front() {
+        validate_project_id(&pid)?;
         if !visited.insert(pid.clone()) {
             continue;
         }
@@ -537,12 +551,12 @@ pub fn audit_profile_mods(
 
         let size_bytes = item.metadata().map(|m| m.len()).unwrap_or(0);
         let actual_hash = sha512_file(&path)?;
-        let sha512_short = actual_hash[..actual_hash.len().min(16)].to_string();
+        let sha512_short: String = actual_hash.chars().take(16).collect();
 
         let (name, status, expected_sha512_short) = match meta_by_file.get(base_jar) {
             Some(m) => {
                 if let Some(expected) = m.sha512.as_deref().filter(|s| !s.is_empty()) {
-                    let exp_short = expected[..expected.len().min(16)].to_string();
+                    let exp_short: String = expected.chars().take(16).collect();
                     if actual_hash.eq_ignore_ascii_case(expected) {
                         verified += 1;
                         (m.name.clone(), "verified".to_string(), Some(exp_short))

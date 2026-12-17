@@ -267,10 +267,17 @@ export const ProfilesView = memo(function ProfilesView({
       if (res.installed.length > 1) {
         onToast(
           "success",
-          `Установлено: ${res.installed.join(", ")} (с зависимостями)`
+          lang === "ru"
+            ? `Установлено: ${res.installed.join(", ")} (с зависимостями)`
+            : `Installed: ${res.installed.join(", ")} (with dependencies)`
         );
       } else if (res.installed.length === 1) {
-        onToast("success", `Мод «${res.installed[0]}» установлен`);
+        onToast(
+          "success",
+          lang === "ru"
+            ? `Мод «${res.installed[0]}» установлен`
+            : `Mod "${res.installed[0]}" installed`
+        );
       }
       await refreshProfileMods(activeProfile.id, true);
     } catch (e) {
@@ -468,8 +475,12 @@ export const ProfilesView = memo(function ProfilesView({
               }`}
               title={
                 confirmDeleteId === activeProfile.id
-                  ? "Нажми ещё раз для удаления"
-                  : "Удалить сборку"
+                  ? lang === "ru"
+                    ? "Нажми ещё раз для удаления"
+                    : "Click again to delete"
+                  : lang === "ru"
+                  ? "Удалить сборку"
+                  : "Delete instance"
               }
               disabled={isActiveRunning || isActivePreparing}
               onClick={() => {

@@ -9,6 +9,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { api } from "../api";
+import { useI18n } from "../i18n";
 import type { InstalledMod, ModrinthHit, Profile } from "../types";
 import { ToggleSwitch } from "./Controls";
 
@@ -26,9 +27,9 @@ function formatDownloads(n: number): string {
   return String(n);
 }
 
-function formatSize(bytes: number): string {
-  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} МБ`;
-  return `${Math.max(1, Math.round(bytes / 1024))} КБ`;
+function formatSize(bytes: number, mbLabel: string, kbLabel: string): string {
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} ${mbLabel}`;
+  return `${Math.max(1, Math.round(bytes / 1024))} ${kbLabel}`;
 }
 
 const SEARCH_CACHE_TTL_MS = 3 * 60 * 1000;
@@ -44,6 +45,7 @@ export const ModsView = memo(function ModsView({
   onCreateProfileClick,
   onToast,
 }: Props) {
+  const { lang, t } = useI18n();
   const moddableProfiles = useMemo(
     () =>
       profiles.filter(
@@ -181,12 +183,24 @@ export const ModsView = memo(function ModsView({
       if (res.installed.length > 1) {
         onToast(
           "success",
-          `Установлено: ${res.installed.join(", ")} (включая зависимости)`
+          lang === "ru"
+            ? `Установлено: ${res.installed.join(", ")} (включая зависимости)`
+            : `Installed: ${res.installed.join(", ")} (including dependencies)`
         );
       } else if (res.installed.length === 1) {
-        onToast("success", `Мод «${res.installed[0]}» установлен`);
+        onToast(
+          "success",
+          lang === "ru"
+            ? `Мод «${res.installed[0]}» установлен`
+            : `Mod "${res.installed[0]}" installed`
+        );
       } else {
-        onToast("info", `Мод «${hit.title}» уже установлен`);
+        onToast(
+          "info",
+          lang === "ru"
+            ? `Мод «${hit.title}» уже установлен`
+            : `Mod "${hit.title}" is already installed`
+        );
       }
       await refreshInstalled();
     } catch (e) {
@@ -210,7 +224,10 @@ export const ModsView = memo(function ModsView({
     if (!activeProfile) return;
     try {
       await api.deleteInstalledMod(activeProfile.id, mod.fileName);
-      onToast("info", `Мод «${mod.name}» удалён`);
+      onToast(
+        "info",
+        lang === "ru" ? `Мод «${mod.name}» удалён` : `Mod "${mod.name}" deleted`
+      );
       await refreshInstalled();
     } catch (e) {
       onToast("error", String(e));
@@ -224,17 +241,14 @@ export const ModsView = memo(function ModsView({
           <div className="empty-icon">
             <Sparkles size={28} />
           </div>
-          <div className="empty-title">Нужна сборка с модами</div>
-          <div className="empty-desc">
-            Чтобы устанавливать моды из каталога Modrinth, сначала создай сборку с
-            загрузчиком Fabric или NeoForge.
-          </div>
+          <div className="empty-title">{t("mods.needModdedTitle")}</div>
+          <div className="empty-desc">{t("mods.needModdedDesc")}</div>
           <button
             className="btn btn-primary"
             style={{ marginTop: 6 }}
             onClick={onCreateProfileClick}
           >
-            Создать сборку
+            {t("mods.createInstance")}
           </button>
         </div>
       </div>
@@ -261,13 +275,13 @@ export const ModsView = memo(function ModsView({
             className={`segmented-btn ${subTab === "browse" ? "active" : ""}`}
             onClick={() => setSubTab("browse")}
           >
-            Каталог Modrinth
+            {t("mods.catalog")}
           </button>
           <button
             className={`segmented-btn ${subTab === "installed" ? "active" : ""}`}
             onClick={() => setSubTab("installed")}
           >
-            Установленные ({installedMods.length})
+            {t("mods.installedTab")} ({installedMods.length})
           </button>
         </div>
 
@@ -277,7 +291,7 @@ export const ModsView = memo(function ModsView({
               <Search size={15} className="search-icon" />
               <input
                 className="input"
-                placeholder="Поиск модов (Sodium, Iris, Lithium, JEI...)"
+                placeholder={t("mods.searchPlaceholder")}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
               />
@@ -287,11 +301,11 @@ export const ModsView = memo(function ModsView({
               value={sort}
               onChange={(e) => setSort(e.target.value)}
             >
-              <option value="downloads">По скачиваниям</option>
-              <option value="relevance">По релевантности</option>
-              <option value="follows">Популярные</option>
-              <option value="updated">Недавно обновлённые</option>
-              <option value="newest">Новые</option>
+              <option value="downloads">{t("mods.sort.downloads")}</option>
+              <option value="relevance">{t("mods.sort.relevance")}</option>
+              <option value="follows">{t("mods.sort.follows")}</option>
+              <option value="updated">{t("mods.sort.updated")}</option>
+              <option value="newest">{t("mods.sort.newest")}</option>
             </select>
           </>
         )}
@@ -308,14 +322,13 @@ export const ModsView = memo(function ModsView({
                 color: "var(--text-secondary)",
               }}
             >
-              <Loader2 size={18} className="spin" /> Поиск модов в Modrinth...
+              <Loader2 size={18} className="spin" /> {t("mods.searching")}
             </div>
           ) : hits.length === 0 ? (
             <div className="empty-state">
-              <div className="empty-title">Ничего не найдено</div>
+              <div className="empty-title">{t("mods.nothingFound")}</div>
               <div className="empty-desc">
-                Попробуй изменить запрос или проверь, есть ли моды для версии{" "}
-                {activeProfile.mcVersion}.
+                {t("mods.nothingFoundDesc")} {activeProfile.mcVersion}.
               </div>
             </div>
           ) : (
@@ -341,11 +354,15 @@ export const ModsView = memo(function ModsView({
                       <div className="mod-body">
                         <div className="mod-title-row">
                           <span className="mod-title">{hit.title}</span>
-                          <span className="mod-author">от {hit.author}</span>
+                          <span className="mod-author">
+                            {t("mods.by")} {hit.author}
+                          </span>
                         </div>
                         <div className="mod-desc">{hit.description}</div>
                         <div className="mod-stats">
-                          <span>{formatDownloads(hit.downloads)} скачиваний</span>
+                          <span>
+                            {formatDownloads(hit.downloads)} {t("profiles.downloads")}
+                          </span>
                           {hit.categories.slice(0, 3).map((c) => (
                             <span key={c} className="pill">
                               {c}
@@ -356,7 +373,7 @@ export const ModsView = memo(function ModsView({
                       {isInstalled ? (
                         <button className="btn btn-success" disabled>
                           <Check size={15} />
-                          Установлен
+                          {t("common.installed")}
                         </button>
                       ) : (
                         <button
@@ -369,7 +386,7 @@ export const ModsView = memo(function ModsView({
                           ) : (
                             <Download size={15} />
                           )}
-                          {isInstalling ? "Установка..." : "Установить"}
+                          {isInstalling ? t("common.installing") : t("common.install")}
                         </button>
                       )}
                     </div>
@@ -385,7 +402,7 @@ export const ModsView = memo(function ModsView({
                     onClick={() => runSearch(hits.length, true)}
                   >
                     {loadingSearch && <Loader2 size={15} className="spin" />}
-                    Загрузить ещё ({hits.length} из {totalHits})
+                    {t("mods.loadMore")} ({hits.length} {t("launch.of")} {totalHits})
                   </button>
                 </div>
               )}
@@ -401,24 +418,21 @@ export const ModsView = memo(function ModsView({
             color: "var(--text-secondary)",
           }}
         >
-          <Loader2 size={18} className="spin" /> Загрузка списка модов...
+          <Loader2 size={18} className="spin" /> {t("mods.loadingInstalled")}
         </div>
       ) : installedMods.length === 0 ? (
         <div className="empty-state">
           <div className="empty-icon">
             <Package size={26} />
           </div>
-          <div className="empty-title">Модов пока нет</div>
-          <div className="empty-desc">
-            Перейди во вкладку «Каталог Modrinth» и установи нужные моды в один клик,
-            или просто закинь `.jar` файлы в папку mods.
-          </div>
+          <div className="empty-title">{t("mods.noModsTitle")}</div>
+          <div className="empty-desc">{t("mods.noModsDesc")}</div>
           <button
             className="btn btn-primary"
             style={{ marginTop: 6 }}
             onClick={() => setSubTab("browse")}
           >
-            Открыть каталог Modrinth
+            {t("mods.openCatalog")}
           </button>
         </div>
       ) : (
@@ -444,17 +458,17 @@ export const ModsView = memo(function ModsView({
                 </div>
                 <div className="mod-stats">
                   <span>{mod.fileName}</span>
-                  <span>{formatSize(mod.sizeBytes)}</span>
+                  <span>{formatSize(mod.sizeBytes, t("common.mb"), t("common.kb"))}</span>
                 </div>
               </div>
               <ToggleSwitch
                 checked={mod.enabled}
-                title={mod.enabled ? "Отключить мод" : "Включить мод"}
+                title={mod.enabled ? t("mods.disable") : t("mods.enable")}
                 onChange={() => handleToggle(mod)}
               />
               <button
                 className="btn btn-ghost btn-icon"
-                title="Удалить мод"
+                title={t("mods.deleteMod")}
                 onClick={() => handleDelete(mod)}
               >
                 <Trash2 size={16} />

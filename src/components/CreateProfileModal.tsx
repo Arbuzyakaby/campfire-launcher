@@ -85,7 +85,7 @@ export function CreateProfileModal({
   onCreated,
   onError,
 }: Props) {
-  const { t } = useI18n();
+  const { lang, t } = useI18n();
   const [name, setName] = useState("");
   const [loader, setLoader] = useState<LoaderType>("fabric");
   const [showSnapshots, setShowSnapshots] = useState(false);
@@ -232,7 +232,8 @@ export function CreateProfileModal({
       : "Vanilla";
 
   const previewName =
-    name.trim() || (mcVersion ? `${loaderDisplayName} ${mcVersion}` : "Новая сборка");
+    name.trim() ||
+    (mcVersion ? `${loaderDisplayName} ${mcVersion}` : t("topbar.newProfile"));
 
   function applyQuickPreset(
     presetLoader: LoaderType,
@@ -249,11 +250,13 @@ export function CreateProfileModal({
     e.preventDefault();
     const finalName = name.trim() || `${loaderDisplayName} ${mcVersion}`;
     if (!mcVersion) {
-      onError("Выберите версию Minecraft");
+      onError(
+        lang === "ru" ? "Выберите версию Minecraft" : "Please select a Minecraft version"
+      );
       return;
     }
     if (loader !== "vanilla" && !loaderVersion) {
-      onError(`${loaderDisplayName} не поддерживает версию ${mcVersion}`);
+      onError(`${loaderDisplayName} ${t("create.noLoaderFor")} ${mcVersion}`);
       return;
     }
     setCreating(true);
@@ -649,7 +652,13 @@ export function CreateProfileModal({
           <button
             type="submit"
             className="btn btn-primary"
-            disabled={creating || loadingVersions || loadingLoader || !mcVersion}
+            disabled={
+              creating ||
+              loadingVersions ||
+              loadingLoader ||
+              !mcVersion ||
+              (loader !== "vanilla" && !loaderVersion)
+            }
           >
             {creating && <Loader2 size={15} className="spin" />}
             {t("create.submit")}

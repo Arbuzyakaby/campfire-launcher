@@ -226,15 +226,15 @@ async fn fetch_expected_sha256(
     let body = resp.text().await.unwrap_or_default();
     let target_lower = asset_name.to_ascii_lowercase();
     for line in body.lines() {
-        let mut parts = line.split_whitespace();
-        let Some(hash) = parts.next() else {
+        let trimmed = line.trim();
+        let Some((hash, rest)) = trimmed.split_once(char::is_whitespace) else {
             continue;
         };
-        let Some(file) = parts.next() else {
-            continue;
-        };
-        let clean_file = file.trim_start_matches('*').to_ascii_lowercase();
-        if clean_file == target_lower && hash.len() == 64 && hash.chars().all(|c| c.is_ascii_hexdigit()) {
+        let clean_file = rest.trim().trim_start_matches('*').to_ascii_lowercase();
+        if clean_file == target_lower
+            && hash.len() == 64
+            && hash.chars().all(|c| c.is_ascii_hexdigit())
+        {
             return Ok(Some(hash.to_string()));
         }
     }
@@ -309,7 +309,8 @@ pub async fn download_and_install_update(
     drop(file);
 
     // Verify SHA-256 checksum if release published SHA256SUMS.txt
-    emit_update_progress(&app, "Verifying SHA-256 signature...", total_bytes, total_bytes);
+    let final_total = downloaded.max(total_bytes);
+    emit_update_progress(&app, "Verifying SHA-256 signature...", final_total, final_total);
     if let Some(cs_url) = checksums_url.as_deref().filter(|s| !s.trim().is_empty()) {
         if let Some(expected) = fetch_expected_sha256(&http, cs_url, &safe_name).await? {
             if let Err(err) = verify_sha256(&all_bytes, &expected) {
@@ -322,12 +323,12 @@ pub async fn download_and_install_update(
         let _ = sha256_hex(&all_bytes);
     }
 
-    emit_update_progress(&app, "Preparing secure install...", total_bytes, total_bytes);
+    emit_update_progress(&app, "Preparing secure install...", final_total, final_total);
 
     #[cfg(target_os = "windows")]
     {
         apply_windows_update(&update_dir, &target_file)?;
-        emit_update_progress(&app, "Перезапуск лаунчера...", total_bytes, total_bytes);
+        emit_update_progress(&app, "Restarting launcher...", final_total, final_total);
         // Give the frontend a brief moment to render the final state, then exit
         let app_for_exit = app.clone();
         tokio::spawn(async move {
@@ -395,7 +396,10 @@ fn apply_windows_update(update_dir: &Path, downloaded_file: &Path) -> Result<(),
         format!(
             "$ErrorActionPreference = 'SilentlyContinue'; \
              while (Get-Process -Id {current_pid} -ErrorAction SilentlyContinue) {{ Start-Sleep -Milliseconds 300 }}; \
-             Copy-Item -LiteralPath {new_exe_ps} -Destination {target_exe_ps} -Force; \
+             for ($i = 0; $i -lt 15; $i++) {{ \
+                 try {{ Copy-Item -LiteralPath {new_exe_ps} -Destination {target_exe_ps} -Force -ErrorAction Stop; break }} \
+                 catch {{ Start-Sleep -Milliseconds 300 }} \
+             }}; \
              {dll_copy}\
              Start-Process -FilePath {target_exe_ps}; \
              Remove-Item -LiteralPath {extract_dir_ps} -Recurse -Force"

@@ -1,5 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { Copy, Trash2 } from "lucide-react";
+import { useI18n } from "../i18n";
 import type { GameLogEvent } from "../types";
 
 interface Props {
@@ -13,6 +14,7 @@ export const ConsoleView = memo(function ConsoleView({
   onClear,
   onCopied,
 }: Props) {
+  const { t } = useI18n();
   const [filter, setFilter] = useState<"all" | "info" | "warn" | "error">("all");
   const boxRef = useRef<HTMLDivElement>(null);
   const stickToBottomRef = useRef(true);
@@ -57,7 +59,7 @@ export const ConsoleView = memo(function ConsoleView({
               style={{ padding: "5px 11px", fontSize: 12 }}
               onClick={() => setFilter(lvl)}
             >
-              {lvl === "all" ? "Все" : lvl.toUpperCase()}
+              {lvl === "all" ? t("console.all") : lvl.toUpperCase()}
             </button>
           ))}
         </div>
@@ -68,7 +70,7 @@ export const ConsoleView = memo(function ConsoleView({
             disabled={visibleLogs.length === 0}
           >
             <Copy size={15} />
-            Копировать
+            {t("console.copy")}
           </button>
           <button
             className="btn btn-secondary"
@@ -76,7 +78,7 @@ export const ConsoleView = memo(function ConsoleView({
             disabled={logs.length === 0}
           >
             <Trash2 size={15} />
-            Очистить
+            {t("console.clear")}
           </button>
         </div>
       </div>
@@ -89,14 +91,14 @@ export const ConsoleView = memo(function ConsoleView({
             <span className="console-dot" style={{ background: "#22c55e" }} />
           </div>
           <span style={{ fontSize: 11.5, color: "#b5a89b", fontWeight: 600 }}>
-            campfire-runtime · {visibleLogs.length} строк
+            campfire-runtime · {visibleLogs.length} {t("console.lines")}
           </span>
         </div>
 
         <div className="console-box" ref={boxRef} onScroll={handleScroll}>
           {visibleLogs.length === 0 ? (
             <div style={{ color: "#9e9285" }}>
-              Логи появятся здесь после запуска игры...
+              {t("console.empty")}
             </div>
           ) : (
             visibleLogs.map((entry, i) => (
