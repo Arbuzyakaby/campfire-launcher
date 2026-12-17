@@ -76,7 +76,7 @@ export default function App() {
   const [progress, setProgress] = useState<LaunchProgress | null>(null);
   const [logs, setLogs] = useState<GameLogEvent[]>([]);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
-  const [appVersion, setAppVersion] = useState("1.3.0");
+  const [appVersion, setAppVersion] = useState("1.3.1");
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [updateDismissed, setUpdateDismissed] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);

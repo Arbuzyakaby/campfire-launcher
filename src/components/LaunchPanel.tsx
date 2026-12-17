@@ -8,7 +8,6 @@ import {
   Terminal,
 } from "lucide-react";
 import type { GameStatusEvent, LaunchProgress, Profile } from "../types";
-import { ProgressRing } from "./Controls";
 
 interface LaunchPanelProps {
   gameStatus: GameStatusEvent;
@@ -125,7 +124,6 @@ export const LaunchPanel = memo(function LaunchPanel({
   if (collapsed) {
     return (
       <div className="status-bar launch-bar-compact" role="status" aria-live="polite">
-        <ProgressRing value={percent} size={34} />
         <div className="launch-compact-text">
           <span className="launch-compact-title">
             {profile?.name ?? "Minecraft"} — {stageText}
@@ -138,7 +136,7 @@ export const LaunchPanel = memo(function LaunchPanel({
           />
         </div>
         <span className="launch-counter">
-          {hasCounts ? `${progress!.current} / ${progress!.total}` : formatElapsed(elapsedSec)}
+          {hasCounts ? `${percent}% · ${progress!.current}/${progress!.total}` : formatElapsed(elapsedSec)}
         </span>
         <button
           type="button"
@@ -200,7 +198,6 @@ export const LaunchPanel = memo(function LaunchPanel({
       </div>
 
       <div className="launch-panel-progress-row">
-        <ProgressRing value={percent} size={42} />
         <div className="launch-progress-col">
           <progress
             className="cf-progress"
