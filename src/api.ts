@@ -8,6 +8,7 @@ import type {
   McVersionSummary,
   ModrinthSearchResponse,
   Profile,
+  UpdateInfo,
 } from "./types";
 
 export const api = {
@@ -59,4 +60,9 @@ export const api = {
 
   openFolder: (target: "data" | "instance" | "mods", profileId?: string) =>
     invoke<void>("open_folder", { target, profileId: profileId ?? null }),
+
+  getAppVersion: () => invoke<string>("get_app_version"),
+  checkForUpdates: () => invoke<UpdateInfo>("check_for_updates"),
+  installUpdate: (downloadUrl: string, assetName: string) =>
+    invoke<void>("install_update", { downloadUrl, assetName }),
 };

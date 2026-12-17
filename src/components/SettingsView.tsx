@@ -1,18 +1,34 @@
 import { memo, useEffect, useState } from "react";
 import {
   CheckCircle2,
+  Download,
+  Loader2,
   Monitor,
   Moon,
   RefreshCw,
+  Sparkles,
   Sun,
   XCircle,
 } from "lucide-react";
 import { api } from "../api";
-import type { JavaInfo, LauncherSettings } from "../types";
+import type {
+  JavaInfo,
+  LauncherSettings,
+  UpdateInfo,
+  UpdateProgress,
+} from "../types";
 import { RangeSlider, RotaryKnob, ToggleSwitch } from "./Controls";
 
 interface Props {
   settings: LauncherSettings;
+  appVersion: string;
+  updateInfo: UpdateInfo | null;
+  checkingUpdate: boolean;
+  installingUpdate: boolean;
+  updateProgress: UpdateProgress | null;
+  onCheckUpdates: (silent?: boolean) => Promise<void>;
+  onInstallUpdate: () => Promise<void>;
+  onRerunOnboarding: () => void;
   onSave: (next: LauncherSettings) => Promise<void>;
   onToast: (type: "success" | "error" | "info", text: string) => void;
 }
@@ -41,6 +57,14 @@ const THREAD_TICKS = [
 
 export const SettingsView = memo(function SettingsView({
   settings,
+  appVersion,
+  updateInfo,
+  checkingUpdate,
+  installingUpdate,
+  updateProgress,
+  onCheckUpdates,
+  onInstallUpdate,
+  onRerunOnboarding,
   onSave,
   onToast,
 }: Props) {
@@ -440,6 +464,116 @@ export const SettingsView = memo(function SettingsView({
               }
             />
           </div>
+
+          <div className="setting-divider" />
+
+          <div className="setting-header">
+            <div>
+              <div className="setting-title">Мастер первоначальной настройки</div>
+              <div className="setting-desc">
+                Открыть экран приветствия и быстрой конфигурации заново
+              </div>
+            </div>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={onRerunOnboarding}
+            >
+              <Sparkles size={14} />
+              Запустить
+            </button>
+          </div>
+        </div>
+
+        {/* Updates */}
+        <div className="setting-card">
+          <div className="setting-header">
+            <div>
+              <div className="setting-title">Обновления лаунчера</div>
+              <div className="setting-desc">
+                Автоматическая загрузка и установка новых версий с GitHub без
+                ручного скачивания .exe
+              </div>
+            </div>
+            <span
+              className="pill fabric"
+              style={{ fontSize: 12.5, padding: "4px 11px" }}
+            >
+              v{appVersion}
+            </span>
+          </div>
+
+          <div className="row-inline" style={{ flexWrap: "wrap" }}>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={checkingUpdate || installingUpdate}
+              onClick={() => onCheckUpdates(false)}
+            >
+              {checkingUpdate ? (
+                <Loader2 size={14} className="spin" />
+              ) : (
+                <RefreshCw size={14} />
+              )}
+              {checkingUpdate ? "Проверка..." : "Проверить обновления"}
+            </button>
+
+            {updateInfo?.hasUpdate &&
+              updateInfo.downloadUrl &&
+              updateInfo.assetName && (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={installingUpdate}
+                  onClick={onInstallUpdate}
+                >
+                  {installingUpdate ? (
+                    <Loader2 size={14} className="spin" />
+                  ) : (
+                    <Download size={14} />
+                  )}
+                  {installingUpdate
+                    ? `Обновление ${Math.round(updateProgress?.percent ?? 0)}%`
+                    : `Обновить до v${updateInfo.latestVersion}`}
+                </button>
+              )}
+
+            {updateInfo && !updateInfo.hasUpdate && (
+              <span
+                className="row-inline"
+                style={{
+                  fontSize: 12.5,
+                  fontWeight: 600,
+                  color: "var(--success)",
+                }}
+              >
+                <CheckCircle2 size={15} />
+                Установлена последняя версия
+              </span>
+            )}
+          </div>
+
+          {installingUpdate && (
+            <div className="update-progress-wrap" style={{ marginTop: 4 }}>
+              <progress
+                className="cf-progress cf-progress-compact"
+                max={100}
+                value={
+                  updateProgress && updateProgress.totalBytes > 0
+                    ? updateProgress.percent
+                    : undefined
+                }
+              />
+              <div className="update-progress-meta">
+                <span>{updateProgress?.stage ?? "Скачивание..."}</span>
+                <span>
+                  {updateProgress && updateProgress.totalBytes > 0
+                    ? `${Math.round(updateProgress.percent)}%`
+                    : "..."}
+                </span>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Data Directory */}

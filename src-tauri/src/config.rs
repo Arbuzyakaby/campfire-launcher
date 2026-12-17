@@ -86,6 +86,7 @@ pub fn load_settings() -> LauncherSettings {
         custom_jvm_args: String::new(),
         download_concurrency: 16,
         open_console_on_launch: false,
+        onboarding_completed: false,
     };
     let _ = save_settings(&defaults);
     defaults
@@ -115,10 +116,152 @@ pub fn save_profiles(profiles: &[Profile]) -> Result<(), String> {
     write_atomic(&path, json.as_bytes())
 }
 
-pub fn instance_dir(data_dir: &Path, profile_id: &str) -> PathBuf {
-    data_dir.join("instances").join(profile_id)
+pub fn sanitize_folder_name(name: &str) -> String {
+    let mut cleaned = String::with_capacity(name.len());
+    for ch in name.trim().chars() {
+        let forbidden = matches!(ch, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
+            || ch.is_control();
+        if forbidden {
+            cleaned.push('-');
+        } else {
+            cleaned.push(ch);
+        }
+    }
+    let cleaned = cleaned
+        .trim()
+        .trim_end_matches(|c| c == '.' || c == ' ')
+        .trim_start_matches('.')
+        .trim()
+        .to_string();
+
+    if cleaned.is_empty() {
+        return "instance".to_string();
+    }
+
+    let upper = cleaned.to_ascii_uppercase();
+    let is_reserved = matches!(
+        upper.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    );
+    if is_reserved {
+        format!("{cleaned}-instance")
+    } else {
+        cleaned
+    }
 }
 
-pub fn mods_dir(data_dir: &Path, profile_id: &str) -> PathBuf {
-    instance_dir(data_dir, profile_id).join("mods")
+pub fn profile_folder_key(profile: &Profile) -> &str {
+    profile
+        .folder_name
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(&profile.id)
+}
+
+pub fn unique_instance_folder_name(
+    data_dir: &Path,
+    desired_name: &str,
+    existing_profiles: &[Profile],
+) -> String {
+    let base = sanitize_folder_name(desired_name);
+    let instances_root = data_dir.join("instances");
+
+    let is_taken = |candidate: &str| -> bool {
+        let lower = candidate.to_lowercase();
+        if existing_profiles
+            .iter()
+            .any(|p| profile_folder_key(p).to_lowercase() == lower)
+        {
+            return true;
+        }
+        instances_root.join(candidate).exists()
+    };
+
+    if !is_taken(&base) {
+        return base;
+    }
+
+    for i in 2..1000 {
+        let candidate = format!("{base} ({i})");
+        if !is_taken(&candidate) {
+            return candidate;
+        }
+    }
+
+    format!("{base}-{}", &Uuid::new_v4().simple().to_string()[..6])
+}
+
+/// Migrates legacy profiles (whose folders were named by UUID) to human-readable folder names.
+pub fn migrate_profile_folders(data_dir: &Path, profiles: &mut [Profile]) -> bool {
+    let mut changed = false;
+    for i in 0..profiles.len() {
+        let needs_migration = profiles[i]
+            .folder_name
+            .as_deref()
+            .map(|s| s.trim().is_empty())
+            .unwrap_or(true);
+        if !needs_migration {
+            continue;
+        }
+
+        let old_id = profiles[i].id.clone();
+        let desired_name = profiles[i].name.clone();
+
+        // Collect all other profiles to avoid name collisions
+        let others: Vec<Profile> = profiles
+            .iter()
+            .enumerate()
+            .filter(|(idx, _)| *idx != i)
+            .map(|(_, p)| p.clone())
+            .collect();
+
+        let new_folder = unique_instance_folder_name(data_dir, &desired_name, &others);
+        let old_path = instance_dir(data_dir, &old_id);
+        let new_path = instance_dir(data_dir, &new_folder);
+
+        if old_path.exists() {
+            if old_path == new_path {
+                profiles[i].folder_name = Some(new_folder);
+                changed = true;
+            } else if !new_path.exists() {
+                if fs::rename(&old_path, &new_path).is_ok() {
+                    profiles[i].folder_name = Some(new_folder);
+                    changed = true;
+                }
+            }
+        } else {
+            profiles[i].folder_name = Some(new_folder);
+            changed = true;
+        }
+    }
+    changed
+}
+
+pub fn instance_dir(data_dir: &Path, folder_key: &str) -> PathBuf {
+    data_dir.join("instances").join(folder_key)
+}
+
+pub fn mods_dir(data_dir: &Path, folder_key: &str) -> PathBuf {
+    instance_dir(data_dir, folder_key).join("mods")
 }

@@ -50,6 +50,8 @@ pub struct LauncherSettings {
     pub download_concurrency: usize,
     #[serde(default)]
     pub open_console_on_launch: bool,
+    #[serde(default)]
+    pub onboarding_completed: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -57,6 +59,8 @@ pub struct LauncherSettings {
 pub struct Profile {
     pub id: String,
     pub name: String,
+    #[serde(default)]
+    pub folder_name: Option<String>,
     pub mc_version: String,
     pub loader: LoaderType,
     pub loader_version: Option<String>,

@@ -88,14 +88,14 @@ export const ConsoleView = memo(function ConsoleView({
             <span className="console-dot" style={{ background: "#f59e0b" }} />
             <span className="console-dot" style={{ background: "#22c55e" }} />
           </div>
-          <span style={{ fontSize: 11.5, color: "#938577", fontWeight: 600 }}>
+          <span style={{ fontSize: 11.5, color: "#b5a89b", fontWeight: 600 }}>
             campfire-runtime · {visibleLogs.length} строк
           </span>
         </div>
 
         <div className="console-box" ref={boxRef} onScroll={handleScroll}>
           {visibleLogs.length === 0 ? (
-            <div style={{ color: "#7c7166" }}>
+            <div style={{ color: "#9e9285" }}>
               Логи появятся здесь после запуска игры...
             </div>
           ) : (

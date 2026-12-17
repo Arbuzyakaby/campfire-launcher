@@ -1,4 +1,4 @@
-use crate::config::{instance_dir, save_profiles, write_atomic};
+use crate::config::{instance_dir, profile_folder_key, save_profiles, write_atomic};
 use crate::models::{
     GameLogEvent, GameStatusEvent, LaunchProgress, LauncherSettings, LoaderType, McVersionSummary,
     Profile,
@@ -1052,7 +1052,7 @@ pub async fn launch_profile(
     let versions_dir = data_dir.join("versions");
     let libraries_dir = data_dir.join("libraries");
     let assets_dir = data_dir.join("assets");
-    let game_dir = instance_dir(&data_dir, &profile.id);
+    let game_dir = instance_dir(&data_dir, profile_folder_key(&profile));
     let natives_dir = versions_dir.join(&profile.mc_version).join("natives");
     let java_bin = if settings.java_path.trim().is_empty() {
         "java".to_string()

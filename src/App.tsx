@@ -20,8 +20,10 @@ import { ConsoleView } from "./components/ConsoleView";
 import { CreateProfileModal } from "./components/CreateProfileModal";
 import { LaunchPanel } from "./components/LaunchPanel";
 import { ModsView } from "./components/ModsView";
+import { OnboardingWizard } from "./components/OnboardingWizard";
 import { ProfilesView } from "./components/ProfilesView";
 import { SettingsView } from "./components/SettingsView";
+import { UpdateBanner } from "./components/UpdateBanner";
 import type {
   GameLogEvent,
   GameStatusEvent,
@@ -30,6 +32,8 @@ import type {
   Profile,
   TabId,
   ToastItem,
+  UpdateInfo,
+  UpdateProgress,
 } from "./types";
 
 const TAB_TITLES: Record<TabId, { title: string; subtitle: string }> = {
@@ -72,6 +76,15 @@ export default function App() {
   const [progress, setProgress] = useState<LaunchProgress | null>(null);
   const [logs, setLogs] = useState<GameLogEvent[]>([]);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [appVersion, setAppVersion] = useState("1.2.0");
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  const [updateDismissed, setUpdateDismissed] = useState(false);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [installingUpdate, setInstallingUpdate] = useState(false);
+  const [updateProgress, setUpdateProgress] = useState<UpdateProgress | null>(
+    null
+  );
+  const [forceOnboarding, setForceOnboarding] = useState(false);
 
   const toastTimersRef = useRef<Map<number, number>>(new Map());
   const logSeqRef = useRef(0);
@@ -113,11 +126,12 @@ export default function App() {
 
   // Initial load
   useEffect(() => {
-    Promise.all([api.getSettings(), api.getProfiles()])
-      .then(([s, p]) => {
+    Promise.all([api.getSettings(), api.getProfiles(), api.getAppVersion()])
+      .then(([s, p, ver]) => {
         setSettings(s);
         setUsernameDraft(s.username);
         setProfiles(p);
+        setAppVersion(ver);
         if (p.length > 0) {
           const newest = [...p].sort((a, b) =>
             (b.lastPlayed ?? b.createdAt).localeCompare(
@@ -130,6 +144,57 @@ export default function App() {
       })
       .catch((e) => addToast("error", String(e)));
   }, [addToast]);
+
+  const handleCheckUpdates = useCallback(
+    async (silent = false) => {
+      setCheckingUpdate(true);
+      try {
+        const info = await api.checkForUpdates();
+        setUpdateInfo(info);
+        if (info.hasUpdate) {
+          setUpdateDismissed(false);
+          if (!silent) {
+            addToast("info", `Доступна новая версия v${info.latestVersion}`);
+          }
+        } else if (!silent) {
+          addToast("success", `Установлена последняя версия v${info.currentVersion}`);
+        }
+      } catch (e) {
+        if (!silent) {
+          addToast("error", String(e));
+        }
+      } finally {
+        setCheckingUpdate(false);
+      }
+    },
+    [addToast]
+  );
+
+  const handleInstallUpdate = useCallback(async () => {
+    if (!updateInfo?.downloadUrl || !updateInfo.assetName) return;
+    setInstallingUpdate(true);
+    setUpdateProgress({
+      stage: "Запуск обновления...",
+      downloadedBytes: 0,
+      totalBytes: updateInfo.assetSize ?? 0,
+      percent: 0,
+    });
+    try {
+      await api.installUpdate(updateInfo.downloadUrl, updateInfo.assetName);
+    } catch (e) {
+      setInstallingUpdate(false);
+      setUpdateProgress(null);
+      addToast("error", String(e));
+    }
+  }, [updateInfo, addToast]);
+
+  // Silent update check on startup
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      handleCheckUpdates(true);
+    }, 1800);
+    return () => window.clearTimeout(timer);
+  }, [handleCheckUpdates]);
 
   // Listen to backend Tauri events (with log batching to avoid re-render storms)
   useEffect(() => {
@@ -149,6 +214,12 @@ export default function App() {
     const unlistenProgress = listen<LaunchProgress>("launch-progress", (e) => {
       if (!cancelled) setProgress(e.payload);
     });
+    const unlistenUpdateProgress = listen<UpdateProgress>(
+      "update-progress",
+      (e) => {
+        if (!cancelled) setUpdateProgress(e.payload);
+      }
+    );
     const unlistenLog = listen<GameLogEvent>("game-log", (e) => {
       if (cancelled) return;
       logBufferRef.current.push({ ...e.payload, id: ++logSeqRef.current });
@@ -183,6 +254,7 @@ export default function App() {
       }
       logBufferRef.current = [];
       unlistenProgress.then((u) => u());
+      unlistenUpdateProgress.then((u) => u());
       unlistenLog.then((u) => u());
       unlistenStatus.then((u) => u());
     };
@@ -363,6 +435,31 @@ export default function App() {
     }
   }
 
+  const handleCompleteOnboarding = useCallback(
+    async (nextSettings: LauncherSettings, quickCreateFabric: boolean) => {
+      await handleSaveSettings(nextSettings);
+      setForceOnboarding(false);
+      if (quickCreateFabric) {
+        addToast("info", "Создаём стартовую сборку Fabric...");
+        await handleQuickCreate("fabric");
+      } else {
+        addToast("success", `Добро пожаловать, ${nextSettings.username}!`);
+      }
+    },
+    [handleSaveSettings, handleQuickCreate, addToast]
+  );
+
+  const handlePreviewTheme = useCallback((nextTheme: "dark" | "light") => {
+    document.documentElement.setAttribute("data-theme", nextTheme);
+  }, []);
+
+  const showOnboarding = Boolean(
+    settings && (!settings.onboardingCompleted || forceOnboarding)
+  );
+  const showUpdateBanner = Boolean(
+    updateInfo?.hasUpdate && !updateDismissed && !showOnboarding
+  );
+
   const headerMeta = TAB_TITLES[tab];
 
   return (
@@ -504,6 +601,16 @@ export default function App() {
         </header>
 
         <main className="main-scroll">
+          {showUpdateBanner && updateInfo && (
+            <UpdateBanner
+              updateInfo={updateInfo}
+              installing={installingUpdate}
+              progress={updateProgress}
+              onInstall={handleInstallUpdate}
+              onDismiss={() => setUpdateDismissed(true)}
+            />
+          )}
+
           {tab === "profiles" && (
             <ProfilesView
               profiles={profiles}
@@ -541,6 +648,14 @@ export default function App() {
           {tab === "settings" && settings && (
             <SettingsView
               settings={settings}
+              appVersion={appVersion}
+              updateInfo={updateInfo}
+              checkingUpdate={checkingUpdate}
+              installingUpdate={installingUpdate}
+              updateProgress={updateProgress}
+              onCheckUpdates={handleCheckUpdates}
+              onInstallUpdate={handleInstallUpdate}
+              onRerunOnboarding={() => setForceOnboarding(true)}
               onSave={handleSaveSettings}
               onToast={addToast}
             />
@@ -555,6 +670,16 @@ export default function App() {
           onStop={handleStop}
         />
       </div>
+
+      {showOnboarding && settings && (
+        <OnboardingWizard
+          settings={settings}
+          appVersion={appVersion}
+          hasProfiles={profiles.length > 0}
+          onPreviewTheme={handlePreviewTheme}
+          onComplete={handleCompleteOnboarding}
+        />
+      )}
 
       {showCreateModal && (
         <CreateProfileModal

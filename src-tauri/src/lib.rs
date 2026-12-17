@@ -3,9 +3,13 @@ mod java;
 mod minecraft;
 mod models;
 mod modrinth;
+mod updater;
 
 use chrono::Local;
-use config::{instance_dir, load_profiles, load_settings, mods_dir, save_profiles, save_settings};
+use config::{
+    instance_dir, load_profiles, load_settings, migrate_profile_folders, mods_dir,
+    profile_folder_key, save_profiles, save_settings, unique_instance_folder_name,
+};
 use java::{check_java, detect_java_installations};
 use minecraft::{
     emit_log, emit_status, fetch_fabric_loaders, fetch_mc_versions, fetch_neoforge_loaders,
@@ -35,6 +39,15 @@ struct AppState {
     mc_versions_cache: Arc<RwLock<Option<(Instant, Vec<McVersionSummary>)>>>,
     fabric_loaders_cache: Arc<RwLock<HashMap<String, (Instant, Vec<String>)>>>,
     neoforge_loaders_cache: Arc<RwLock<HashMap<String, (Instant, Vec<String>)>>>,
+}
+
+async fn resolve_folder_key(state: &AppState, profile_id: &str) -> String {
+    let profiles = state.profiles.read().await;
+    profiles
+        .iter()
+        .find(|p| p.id == profile_id)
+        .map(|p| profile_folder_key(p).to_string())
+        .unwrap_or_else(|| profile_id.to_string())
 }
 
 #[tauri::command]
@@ -75,9 +88,13 @@ async fn create_profile(
     }
 
     let data_dir = PathBuf::from(&state.settings.read().await.data_dir);
+    let mut profiles = state.profiles.write().await;
+    let folder_name = unique_instance_folder_name(&data_dir, trimmed, &profiles);
+
     let profile = Profile {
         id: Uuid::new_v4().to_string(),
         name: trimmed.to_string(),
+        folder_name: Some(folder_name.clone()),
         mc_version,
         loader,
         loader_version,
@@ -87,13 +104,12 @@ async fn create_profile(
         ram_mb: None,
     };
 
-    let m_dir = mods_dir(&data_dir, &profile.id);
-    let _ = tokio::fs::create_dir_all(&m_dir).await;
-
-    let mut profiles = state.profiles.write().await;
     profiles.push(profile.clone());
     let snapshot = profiles.clone();
     drop(profiles);
+
+    let m_dir = mods_dir(&data_dir, &folder_name);
+    let _ = tokio::fs::create_dir_all(&m_dir).await;
 
     tokio::task::spawn_blocking(move || save_profiles(&snapshot))
         .await
@@ -121,17 +137,22 @@ async fn delete_profile(
         }
     }
 
-    let snapshot = {
+    let (snapshot, folder_key) = {
         let mut profiles = state.profiles.write().await;
+        let folder_key = profiles
+            .iter()
+            .find(|p| p.id == profile_id)
+            .map(|p| profile_folder_key(p).to_string())
+            .unwrap_or_else(|| profile_id.clone());
         profiles.retain(|p| p.id != profile_id);
-        profiles.clone()
+        (profiles.clone(), folder_key)
     };
 
     let data_dir = PathBuf::from(&state.settings.read().await.data_dir);
     tokio::task::spawn_blocking(move || -> Result<(), String> {
         save_profiles(&snapshot)?;
         if delete_files {
-            let dir = instance_dir(&data_dir, &profile_id);
+            let dir = instance_dir(&data_dir, &folder_key);
             if dir.exists() {
                 let _ = fs::remove_dir_all(dir);
             }
@@ -325,10 +346,11 @@ async fn install_modrinth_mod(
     }
 
     let data_dir = PathBuf::from(&state.settings.read().await.data_dir);
+    let folder_key = profile_folder_key(&profile).to_string();
     modrinth::install_mod_with_deps(
         &state.http,
         &data_dir,
-        &profile.id,
+        &folder_key,
         &profile.mc_version,
         profile.loader.as_str(),
         &project_id,
@@ -342,7 +364,8 @@ async fn get_installed_mods(
     profile_id: String,
 ) -> Result<Vec<InstalledMod>, String> {
     let data_dir = PathBuf::from(&state.settings.read().await.data_dir);
-    tokio::task::spawn_blocking(move || modrinth::list_installed_mods(&data_dir, &profile_id))
+    let folder_key = resolve_folder_key(&state, &profile_id).await;
+    tokio::task::spawn_blocking(move || modrinth::list_installed_mods(&data_dir, &folder_key))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -354,7 +377,8 @@ async fn toggle_installed_mod(
     file_name: String,
 ) -> Result<bool, String> {
     let data_dir = PathBuf::from(&state.settings.read().await.data_dir);
-    tokio::task::spawn_blocking(move || modrinth::toggle_mod(&data_dir, &profile_id, &file_name))
+    let folder_key = resolve_folder_key(&state, &profile_id).await;
+    tokio::task::spawn_blocking(move || modrinth::toggle_mod(&data_dir, &folder_key, &file_name))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -366,7 +390,8 @@ async fn delete_installed_mod(
     file_name: String,
 ) -> Result<(), String> {
     let data_dir = PathBuf::from(&state.settings.read().await.data_dir);
-    tokio::task::spawn_blocking(move || modrinth::delete_mod(&data_dir, &profile_id, &file_name))
+    let folder_key = resolve_folder_key(&state, &profile_id).await;
+    tokio::task::spawn_blocking(move || modrinth::delete_mod(&data_dir, &folder_key, &file_name))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -378,10 +403,14 @@ async fn open_folder(
     profile_id: Option<String>,
 ) -> Result<(), String> {
     let data_dir = PathBuf::from(&state.settings.read().await.data_dir);
+    let folder_key = match profile_id {
+        Some(pid) => Some(resolve_folder_key(&state, &pid).await),
+        None => None,
+    };
     tokio::task::spawn_blocking(move || -> Result<(), String> {
-        let path = match (target.as_str(), profile_id) {
-            ("mods", Some(pid)) => mods_dir(&data_dir, &pid),
-            ("instance", Some(pid)) => instance_dir(&data_dir, &pid),
+        let path = match (target.as_str(), folder_key) {
+            ("mods", Some(fk)) => mods_dir(&data_dir, &fk),
+            ("instance", Some(fk)) => instance_dir(&data_dir, &fk),
             _ => data_dir,
         };
         fs::create_dir_all(&path).map_err(|e| e.to_string())?;
@@ -414,10 +443,30 @@ async fn open_folder(
     .map_err(|e| e.to_string())?
 }
 
+#[tauri::command]
+fn get_app_version() -> String {
+    updater::CURRENT_VERSION.to_string()
+}
+
+#[tauri::command]
+async fn check_for_updates(state: State<'_, AppState>) -> Result<updater::UpdateInfo, String> {
+    updater::check_for_updates(&state.http).await
+}
+
+#[tauri::command]
+async fn install_update(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    download_url: String,
+    asset_name: String,
+) -> Result<(), String> {
+    updater::download_and_install_update(app, state.http.clone(), download_url, asset_name).await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let http = Client::builder()
-        .user_agent("CampfireLauncher/1.1.0 (https://github.com/campfire-launcher)")
+        .user_agent("CampfireLauncher/1.2.0 (https://github.com/Arbuzyakaby/campfire-launcher)")
         .connect_timeout(Duration::from_secs(8))
         .read_timeout(Duration::from_secs(30))
         .pool_max_idle_per_host(32)
@@ -426,7 +475,10 @@ pub fn run() {
         .expect("Failed to initialize HTTP client");
 
     let initial_settings = load_settings();
-    let initial_profiles = load_profiles();
+    let mut initial_profiles = load_profiles();
+    if migrate_profile_folders(&PathBuf::from(&initial_settings.data_dir), &mut initial_profiles) {
+        let _ = save_profiles(&initial_profiles);
+    }
 
     let state = AppState {
         http,
@@ -460,6 +512,9 @@ pub fn run() {
             toggle_installed_mod,
             delete_installed_mod,
             open_folder,
+            get_app_version,
+            check_for_updates,
+            install_update,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Campfire Launcher");

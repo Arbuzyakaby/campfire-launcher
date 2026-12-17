@@ -13,11 +13,13 @@ export interface LauncherSettings {
   customJvmArgs: string;
   downloadConcurrency: number;
   openConsoleOnLaunch: boolean;
+  onboardingCompleted: boolean;
 }
 
 export interface Profile {
   id: string;
   name: string;
+  folderName?: string | null;
   mcVersion: string;
   loader: LoaderType;
   loaderVersion: string | null;
@@ -102,4 +104,25 @@ export interface ToastItem {
   id: number;
   type: "success" | "error" | "info";
   text: string;
+}
+
+export interface UpdateInfo {
+  currentVersion: string;
+  latestVersion: string;
+  hasUpdate: boolean;
+  releaseName: string;
+  releaseNotes: string;
+  releaseUrl: string;
+  publishedAt: string | null;
+  downloadUrl: string | null;
+  assetName: string | null;
+  assetSize: number | null;
+  installMode: "installer" | "portable";
+}
+
+export interface UpdateProgress {
+  stage: string;
+  downloadedBytes: number;
+  totalBytes: number;
+  percent: number;
 }
