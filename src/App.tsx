@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Flame,
   FolderOpen,
+  Globe,
   Info,
   Layers,
   Moon,
@@ -18,18 +19,24 @@ import {
 import { api } from "./api";
 import { ConsoleView } from "./components/ConsoleView";
 import { CreateProfileModal } from "./components/CreateProfileModal";
+import { EditProfileModal } from "./components/EditProfileModal";
 import { LaunchPanel } from "./components/LaunchPanel";
 import { ModsView } from "./components/ModsView";
-import { OnboardingWizard } from "./components/OnboardingWizard";
+import {
+  OnboardingWizard,
+  type OnboardingFinishResult,
+} from "./components/OnboardingWizard";
 import { ProfilesView } from "./components/ProfilesView";
 import { SettingsView } from "./components/SettingsView";
 import { UpdateBanner } from "./components/UpdateBanner";
+import { WorldsView } from "./components/WorldsView";
 import { createTranslator, I18nContext, resolveLanguage } from "./i18n";
 import type {
   GameLogEvent,
   GameStatusEvent,
   LaunchProgress,
   LauncherSettings,
+  LoaderType,
   Profile,
   TabId,
   ToastItem,
@@ -46,6 +53,7 @@ export default function App() {
     null
   );
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [editingProfile, setEditingProfile] = useState<Profile | null>(null);
 
   const [gameStatus, setGameStatus] = useState<GameStatusEvent>({
     profileId: null,
@@ -58,7 +66,7 @@ export default function App() {
   const [progress, setProgress] = useState<LaunchProgress | null>(null);
   const [logs, setLogs] = useState<GameLogEvent[]>([]);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
-  const [appVersion, setAppVersion] = useState("1.5.0");
+  const [appVersion, setAppVersion] = useState("2.0.0");
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [updateDismissed, setUpdateDismissed] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
@@ -181,12 +189,12 @@ export default function App() {
     }
   }, [updateInfo, addToast, t]);
 
-  // Silent update check once on startup
+  // Silent update check once on startup (StrictMode-safe)
   const didInitialUpdateCheckRef = useRef(false);
   useEffect(() => {
     if (didInitialUpdateCheckRef.current) return;
-    didInitialUpdateCheckRef.current = true;
     const timer = window.setTimeout(() => {
+      didInitialUpdateCheckRef.current = true;
       handleCheckUpdates(true);
     }, 1800);
     return () => window.clearTimeout(timer);
@@ -249,10 +257,10 @@ export default function App() {
         logFlushTimerRef.current = null;
       }
       logBufferRef.current = [];
-      unlistenProgress.then((u) => u());
-      unlistenUpdateProgress.then((u) => u());
-      unlistenLog.then((u) => u());
-      unlistenStatus.then((u) => u());
+      unlistenProgress.then((u) => u()).catch(() => {});
+      unlistenUpdateProgress.then((u) => u()).catch(() => {});
+      unlistenLog.then((u) => u()).catch(() => {});
+      unlistenStatus.then((u) => u()).catch(() => {});
     };
   }, [addToast]);
 
@@ -320,42 +328,51 @@ export default function App() {
     async (profile: Profile) => {
       try {
         await api.deleteProfile(profile.id, true);
-        setProfiles((prev) => {
-          const rest = prev.filter((p) => p.id !== profile.id);
-          if (selectedProfileId === profile.id) {
-            setSelectedProfileId(rest[0]?.id ?? null);
-          }
-          return rest;
-        });
+        const remaining = profiles.filter((p) => p.id !== profile.id);
+        setProfiles(remaining);
+        if (selectedProfileId === profile.id) {
+          setSelectedProfileId(remaining[0]?.id ?? null);
+        }
         addToast("info", `${t("toast.profileDeleted")} ${profile.name}`);
       } catch (e) {
         addToast("error", String(e));
       }
     },
-    [selectedProfileId, addToast, t]
+    [profiles, selectedProfileId, addToast, t]
   );
 
   const handleQuickCreate = useCallback(
-    async (loader: "fabric" | "vanilla") => {
+    async (
+      loader: LoaderType,
+      options?: { iconColor?: string; installPerfPack?: boolean }
+    ): Promise<Profile | null> => {
       try {
         const versions = await api.getMcVersions();
         const latestRelease =
           versions.find((v) => v.versionType === "release") ?? versions[0];
         if (!latestRelease) {
-          addToast("error", "Не удалось получить список версий Minecraft");
-          return;
+          addToast(
+            "error",
+            lang === "ru"
+              ? "Не удалось получить список версий Minecraft"
+              : "Failed to fetch Minecraft versions"
+          );
+          return null;
         }
 
         let loaderVersion: string | null = null;
         let targetVersion = latestRelease.id;
 
-        if (loader === "fabric") {
+        if (loader === "fabric" || loader === "neoforge") {
           const releases = versions
             .filter((v) => v.versionType === "release")
             .slice(0, 6);
           for (const rel of releases) {
             try {
-              const loaders = await api.getFabricLoaders(rel.id);
+              const loaders =
+                loader === "fabric"
+                  ? await api.getFabricLoaders(rel.id)
+                  : await api.getNeoforgeLoaders(rel.id);
               if (loaders.length > 0) {
                 targetVersion = rel.id;
                 loaderVersion = loaders[0];
@@ -366,30 +383,64 @@ export default function App() {
             }
           }
           if (!loaderVersion) {
-            addToast("error", "Не найден Fabric Loader для последних версий");
-            return;
+            addToast(
+              "error",
+              lang === "ru"
+                ? `Не найден загрузчик ${loader} для последних версий`
+                : `No ${loader} loader found for recent releases`
+            );
+            return null;
           }
         }
 
+        const label =
+          loader === "fabric"
+            ? "Fabric"
+            : loader === "neoforge"
+            ? "NeoForge"
+            : "Vanilla";
         const created = await api.createProfile({
-          name:
-            loader === "fabric"
-              ? `Fabric ${targetVersion}`
-              : `Vanilla ${targetVersion}`,
+          name: `${label} ${targetVersion}`,
           mcVersion: targetVersion,
           loader,
           loaderVersion,
-          iconColor: loader === "fabric" ? "#f97316" : "#22c55e",
+          iconColor:
+            options?.iconColor ??
+            (loader === "fabric"
+              ? "#f97316"
+              : loader === "neoforge"
+              ? "#ea580c"
+              : "#22c55e"),
         });
 
         setProfiles((prev) => [...prev, created]);
         setSelectedProfileId(created.id);
         addToast("success", `${t("toast.profileCreated")} ${created.name}`);
+
+        if (loader === "fabric" && options?.installPerfPack) {
+          const slugs = ["fabric-api", "sodium", "lithium", "ferrite-core"];
+          for (const slug of slugs) {
+            try {
+              await api.installModrinthMod(created.id, slug, false);
+            } catch {
+              // Skip if unavailable for latest MC version
+            }
+          }
+          addToast(
+            "success",
+            lang === "ru"
+              ? "Стартовый набор оптимизации установлен"
+              : "Performance starter pack installed"
+          );
+        }
+
+        return created;
       } catch (e) {
         addToast("error", String(e));
+        return null;
       }
     },
-    [addToast, t]
+    [addToast, lang, t]
   );
 
   const handleOpenCreateModal = useCallback(() => setShowCreateModal(true), []);
@@ -403,6 +454,9 @@ export default function App() {
     },
     [addToast, t]
   );
+  const handleProfileUpdated = useCallback((updated: Profile) => {
+    setProfiles((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+  }, []);
   const handleCreateError = useCallback(
     (msg: string) => addToast("error", msg),
     [addToast]
@@ -437,6 +491,8 @@ export default function App() {
     try {
       if (tab === "mods" && activeProfile) {
         await api.openFolder("mods", activeProfile.id);
+      } else if (tab === "worlds" && activeProfile) {
+        await api.openFolder("saves", activeProfile.id);
       } else if (tab === "profiles" && activeProfile) {
         await api.openFolder("instance", activeProfile.id);
       } else {
@@ -448,22 +504,42 @@ export default function App() {
   }
 
   const handleCompleteOnboarding = useCallback(
-    async (nextSettings: LauncherSettings, quickCreateFabric: boolean) => {
-      await handleSaveSettings(nextSettings);
+    async (result: OnboardingFinishResult) => {
+      await handleSaveSettings(result.settings);
       setForceOnboarding(false);
-      if (quickCreateFabric) {
-        addToast("info", "Создаём стартовую сборку Fabric...");
-        await handleQuickCreate("fabric");
+      if (result.quickCreateLoader) {
+        addToast(
+          "info",
+          lang === "ru"
+            ? `Создаём сборку ${result.quickCreateLoader}...`
+            : `Creating ${result.quickCreateLoader} instance...`
+        );
+        await handleQuickCreate(result.quickCreateLoader, {
+          iconColor: result.iconColor,
+          installPerfPack: result.installPerfPack,
+        });
       } else {
-        addToast("success", `Добро пожаловать, ${nextSettings.username}!`);
+        addToast(
+          "success",
+          lang === "ru"
+            ? `Добро пожаловать, ${result.settings.username}!`
+            : `Welcome, ${result.settings.username}!`
+        );
       }
     },
-    [handleSaveSettings, handleQuickCreate, addToast]
+    [handleSaveSettings, handleQuickCreate, addToast, lang]
   );
 
   const handlePreviewTheme = useCallback((nextTheme: "dark" | "light") => {
     document.documentElement.setAttribute("data-theme", nextTheme);
   }, []);
+
+  const handlePreviewLanguage = useCallback(
+    (nextLang: "auto" | "en" | "ru") => {
+      setSettings((prev) => (prev ? { ...prev, language: nextLang } : prev));
+    },
+    []
+  );
 
   const showOnboarding = Boolean(
     settings && (!settings.onboardingCompleted || forceOnboarding)
@@ -476,19 +552,56 @@ export default function App() {
     document.documentElement.lang = lang;
   }, [lang]);
 
+  // Global keyboard shortcuts: Ctrl/Cmd+1..5 switch tabs, Ctrl/Cmd+N creates instance
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (showOnboarding) return;
+      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return;
+      const key = e.key.toLowerCase();
+      if (key === "1") {
+        e.preventDefault();
+        setTab("profiles");
+      } else if (key === "2") {
+        e.preventDefault();
+        setTab("mods");
+      } else if (key === "3") {
+        e.preventDefault();
+        setTab("worlds");
+      } else if (key === "4") {
+        e.preventDefault();
+        setTab("console");
+      } else if (key === "5") {
+        e.preventDefault();
+        setTab("settings");
+      } else if (key === "n") {
+        e.preventDefault();
+        setShowCreateModal(true);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [showOnboarding]);
+
   const headerMeta = useMemo(() => {
     const map: Record<TabId, { title: string; subtitle: string }> = {
       profiles: { title: t("nav.profiles"), subtitle: t("tab.profiles.sub") },
       mods: { title: t("nav.mods"), subtitle: t("tab.mods.sub") },
+      worlds: {
+        title: lang === "ru" ? "Миры и бэкапы" : "Worlds & Backups",
+        subtitle:
+          lang === "ru"
+            ? "Сохранения, резервные копии и скриншоты"
+            : "Saves, zip backups, and screenshots",
+      },
       console: { title: t("nav.console"), subtitle: t("tab.console.sub") },
       settings: { title: t("nav.settings"), subtitle: t("tab.settings.sub") },
     };
     return map[tab];
-  }, [tab, t]);
+  }, [tab, t, lang]);
 
   return (
     <I18nContext.Provider value={i18nValue}>
-    <div className="app-shell">
+    <div className={`app-shell ${settings?.reducedMotion ? "reduced-motion" : ""}`}>
       <aside className="sidebar">
         <div className="brand">
           <div className="brand-icon">
@@ -516,6 +629,14 @@ export default function App() {
           >
             <Package size={17} />
             {t("nav.mods")}
+          </button>
+
+          <button
+            className={`nav-item ${tab === "worlds" ? "active" : ""}`}
+            onClick={() => setTab("worlds")}
+          >
+            <Globe size={17} />
+            {lang === "ru" ? "Миры" : "Worlds"}
           </button>
 
           <button
@@ -547,6 +668,7 @@ export default function App() {
               <div className="player-label">{t("sidebar.offlineNick")}</div>
               <input
                 className="player-input"
+                aria-label={t("sidebar.offlineNick")}
                 value={usernameDraft}
                 maxLength={16}
                 onChange={(e) => setUsernameDraft(e.target.value)}
@@ -571,7 +693,7 @@ export default function App() {
                 toggleTheme();
               }
             }}
-            aria-label="Toggle theme"
+            aria-label={lang === "ru" ? "Переключить тему" : "Toggle theme"}
           >
             <div className="theme-pill-slider" />
             <span className={`theme-pill-opt ${theme === "dark" ? "is-active" : ""}`}>
@@ -603,6 +725,10 @@ export default function App() {
               <FolderOpen size={15} />
               {tab === "mods" && activeProfile
                 ? t("topbar.modsFolder")
+                : tab === "worlds" && activeProfile
+                ? lang === "ru"
+                  ? "Папка миров"
+                  : "Saves folder"
                 : tab === "profiles" && activeProfile
                 ? t("topbar.instanceFolder")
                 : t("topbar.dataFolder")}
@@ -636,10 +762,47 @@ export default function App() {
               onSelectProfile={setSelectedProfileId}
               gameStatus={gameStatus}
               onCreateClick={handleOpenCreateModal}
-              onQuickCreate={handleQuickCreate}
+              onQuickCreate={async (loader) => {
+                await handleQuickCreate(loader);
+              }}
               onLaunch={handleLaunch}
               onStop={handleStop}
               onOpenMods={handleOpenMods}
+              onEdit={setEditingProfile}
+              onDuplicate={async (p) => {
+                try {
+                  const dup = await api.duplicateProfile(p.id);
+                  setProfiles((prev) => [...prev, dup]);
+                  setSelectedProfileId(dup.id);
+                  addToast(
+                    "success",
+                    lang === "ru" ? `Создана копия: ${dup.name}` : `Duplicated: ${dup.name}`
+                  );
+                } catch (e) {
+                  addToast("error", String(e));
+                }
+              }}
+              onToggleFavorite={async (p) => {
+                try {
+                  const updated = await api.updateProfile(p.id, {
+                    favorite: !p.favorite,
+                  });
+                  handleProfileUpdated(updated);
+                } catch (e) {
+                  addToast("error", String(e));
+                }
+              }}
+              onExport={async (p) => {
+                try {
+                  const path = await api.exportProfile(p.id);
+                  addToast(
+                    "success",
+                    lang === "ru" ? `Экспортировано: ${path}` : `Exported: ${path}`
+                  );
+                } catch (e) {
+                  addToast("error", String(e));
+                }
+              }}
               onDelete={handleDeleteProfile}
               onToast={addToast}
             />
@@ -655,11 +818,28 @@ export default function App() {
             />
           )}
 
+          {tab === "worlds" && (
+            <WorldsView
+              profiles={profiles}
+              selectedProfileId={selectedProfileId}
+              onSelectProfile={setSelectedProfileId}
+              onToast={addToast}
+            />
+          )}
+
           {tab === "console" && (
             <ConsoleView
               logs={logs}
               onClear={handleClearLogs}
               onCopied={handleLogsCopied}
+              onNavigate={(target) => setTab(target)}
+              onSaved={(p) =>
+                addToast(
+                  "success",
+                  lang === "ru" ? `Лог сохранён: ${p}` : `Log saved: ${p}`
+                )
+              }
+              onError={(msg) => addToast("error", msg)}
             />
           )}
 
@@ -694,9 +874,12 @@ export default function App() {
         <OnboardingWizard
           settings={settings}
           appVersion={appVersion}
-          hasProfiles={profiles.length > 0}
           onPreviewTheme={handlePreviewTheme}
-          onComplete={handleCompleteOnboarding}
+          onPreviewLanguage={handlePreviewLanguage}
+          onFinish={handleCompleteOnboarding}
+          onCancel={
+            settings.onboardingCompleted ? () => setForceOnboarding(false) : undefined
+          }
         />
       )}
 
@@ -709,7 +892,22 @@ export default function App() {
         />
       )}
 
-      <div className="toast-container">
+      {editingProfile && (
+        <EditProfileModal
+          profile={editingProfile}
+          onClose={() => setEditingProfile(null)}
+          onSaved={(updated) => {
+            handleProfileUpdated(updated);
+            addToast(
+              "success",
+              lang === "ru" ? `Сохранено: ${updated.name}` : `Saved: ${updated.name}`
+            );
+          }}
+          onError={(msg) => addToast("error", msg)}
+        />
+      )}
+
+      <div className="toast-container" role="region" aria-live="polite" aria-label={lang === "ru" ? "Уведомления" : "Notifications"}>
         {toasts.map((t) => (
           <div key={t.id} className={`toast ${t.type}`}>
             <span className={`toast-icon ${t.type}`}>
@@ -725,7 +923,7 @@ export default function App() {
             <button
               type="button"
               className="toast-close"
-              aria-label="Закрыть уведомление"
+              aria-label={lang === "ru" ? "Закрыть уведомление" : "Dismiss notification"}
               onClick={() => dismissToast(t.id)}
             >
               <X size={14} />

@@ -128,15 +128,26 @@ pub async fn search_mods(
     sort: &str,
     offset: u64,
     limit: u64,
+    project_type: &str,
 ) -> Result<ModrinthSearchResponse, String> {
-    let loader_facet = match loader {
-        "neoforge" => "neoforge",
-        _ => "fabric",
+    let ptype = match project_type {
+        "resourcepack" | "shader" | "datapack" => project_type,
+        _ => "mod",
     };
-    let facets = format!(
-        r#"[["project_type:mod"],["versions:{}"],["categories:{}"]]"#,
-        mc_version, loader_facet
-    );
+
+    let mut facet_list: Vec<Vec<String>> = vec![vec![format!("project_type:{ptype}")]];
+    if !mc_version.trim().is_empty() {
+        facet_list.push(vec![format!("versions:{mc_version}")]);
+    }
+    if ptype == "mod" {
+        match loader {
+            "neoforge" | "fabric" | "forge" | "quilt" => {
+                facet_list.push(vec![format!("categories:{loader}")]);
+            }
+            _ => {}
+        }
+    }
+    let facets = serde_json::to_string(&facet_list).map_err(|e| e.to_string())?;
 
     let index = match sort {
         "downloads" | "follows" | "newest" | "updated" | "relevance" => sort,
@@ -154,16 +165,16 @@ pub async fn search_mods(
         ])
         .send()
         .await
-        .map_err(|e| format!("Ошибка запроса к Modrinth: {e}"))?;
+        .map_err(|e| format!("Modrinth API request error: {e}"))?;
 
     if !resp.status().is_success() {
-        return Err(format!("Modrinth API вернул HTTP {}", resp.status()));
+        return Err(format!("Modrinth API returned HTTP {}", resp.status()));
     }
 
     let raw: RawSearchResponse = resp
         .json()
         .await
-        .map_err(|e| format!("Ошибка разбора ответа Modrinth: {e}"))?;
+        .map_err(|e| format!("Failed to parse Modrinth response: {e}"))?;
 
     Ok(ModrinthSearchResponse {
         hits: raw
@@ -187,6 +198,8 @@ pub async fn search_mods(
     })
 }
 
+const MAX_MOD_FILE_BYTES: u64 = 128 * 1024 * 1024;
+
 pub async fn install_mod_with_deps(
     client: &Client,
     data_dir: &Path,
@@ -194,18 +207,25 @@ pub async fn install_mod_with_deps(
     mc_version: &str,
     loader: &str,
     project_id: &str,
+    strict_hash: bool,
+    force_update: bool,
 ) -> Result<InstallModResult, String> {
     let loader_slug = match loader {
         "neoforge" => "neoforge",
-        _ => "fabric",
+        "fabric" => "fabric",
+        "forge" => "forge",
+        "quilt" => "quilt",
+        other => return Err(format!("Unsupported mod loader: {other}")),
     };
-    let loader_display = if loader_slug == "neoforge" {
-        "NeoForge"
-    } else {
-        "Fabric"
+    let loader_display = match loader_slug {
+        "neoforge" => "NeoForge",
+        "fabric" => "Fabric",
+        "forge" => "Forge",
+        "quilt" => "Quilt",
+        _ => loader_slug,
     };
     let m_dir = mods_dir(data_dir, profile_id);
-    fs::create_dir_all(&m_dir).map_err(|e| format!("Не удалось создать папку mods: {e}"))?;
+    fs::create_dir_all(&m_dir).map_err(|e| format!("Failed to create mods folder: {e}"))?;
 
     let mut meta = load_mod_meta(data_dir, profile_id);
     let mut installed_projects: HashSet<String> = meta
@@ -229,7 +249,8 @@ pub async fn install_mod_with_deps(
         if !visited.insert(pid.clone()) {
             continue;
         }
-        if installed_projects.contains(&pid) {
+        let is_root = pid == project_id;
+        if !(force_update && is_root) && installed_projects.contains(&pid) {
             if let Some(existing) = meta.iter().find(|m| m.project_id == pid) {
                 skipped_names.push(existing.name.clone());
             }
@@ -237,8 +258,8 @@ pub async fn install_mod_with_deps(
         }
 
         // Fetch project info and compatible versions in parallel
-        let loaders_param = format!(r#"["{loader_slug}"]"#);
-        let versions_param = format!(r#"["{mc_version}"]"#);
+        let loaders_param = serde_json::to_string(&[loader_slug]).map_err(|e| e.to_string())?;
+        let versions_param = serde_json::to_string(&[mc_version]).map_err(|e| e.to_string())?;
         let proj_fut = client.get(format!("{MODRINTH_API}/project/{pid}")).send();
         let ver_fut = client
             .get(format!("{MODRINTH_API}/project/{pid}/version"))
@@ -307,44 +328,89 @@ pub async fn install_mod_with_deps(
             .get(&file.url)
             .send()
             .await
-            .map_err(|e| format!("Ошибка скачивания {}: {e}", file.filename))?;
+            .map_err(|e| format!("Download failed for {}: {e}", file.filename))?;
         if !dl_resp.status().is_success() {
             return Err(format!(
-                "Ошибка скачивания {} (HTTP {})",
+                "Download failed for {} (HTTP {})",
                 file.filename,
                 dl_resp.status()
             ));
         }
+        if let Some(len) = dl_resp.content_length() {
+            if len > MAX_MOD_FILE_BYTES {
+                return Err(format!(
+                    "Security block: {} exceeds 128 MiB safety limit",
+                    file.filename
+                ));
+            }
+        }
         let bytes = dl_resp
             .bytes()
             .await
-            .map_err(|e| format!("Ошибка чтения файла {}: {e}", file.filename))?;
+            .map_err(|e| format!("Read failed for {}: {e}", file.filename))?;
+        if bytes.len() as u64 > MAX_MOD_FILE_BYTES {
+            return Err(format!(
+                "Security block: {} exceeds 128 MiB safety limit",
+                file.filename
+            ));
+        }
 
         // Cryptographic SHA-512 / SHA-1 verification before writing to disk
+        let mut verified_any_hash = false;
         if let Some(hashes) = &file.hashes {
             if let Some(expected_512) = hashes.sha512.as_deref().filter(|s| !s.is_empty()) {
                 verify_sha512(&bytes, expected_512)
-                    .map_err(|e| format!("Блокировка безопасности ({}): {e}", file.filename))?;
+                    .map_err(|e| format!("Security block ({}): {e}", file.filename))?;
+                verified_any_hash = true;
             } else if let Some(expected_1) = hashes.sha1.as_deref().filter(|s| !s.is_empty()) {
                 verify_sha1(&bytes, expected_1)
-                    .map_err(|e| format!("Блокировка безопасности ({}): {e}", file.filename))?;
+                    .map_err(|e| format!("Security block ({}): {e}", file.filename))?;
+                verified_any_hash = true;
             }
         }
+        if strict_hash && !verified_any_hash {
+            return Err(format!(
+                "Security block: Modrinth did not provide a cryptographic hash for {}",
+                file.filename
+            ));
+        }
         let computed_sha512 = sha512_hex(&bytes);
+
+        // Remove stale old JAR(s) for the same project_id to avoid duplicate-mod crashes
+        let old_files: Vec<String> = meta
+            .iter()
+            .filter(|m| m.project_id == project.id && m.file_name != file.filename)
+            .map(|m| m.file_name.clone())
+            .collect();
+        for old_name in old_files {
+            if validate_file_name(&old_name).is_ok() {
+                let _ = tokio::fs::remove_file(m_dir.join(&old_name)).await;
+                let _ = tokio::fs::remove_file(m_dir.join(format!("{old_name}.disabled"))).await;
+            }
+        }
 
         let target_path = m_dir.join(&file.filename);
         let tmp_path = m_dir.join(format!("{}.{}.part", file.filename, Uuid::new_v4().simple()));
         if let Err(e) = tokio::fs::write(&tmp_path, &bytes).await {
             let _ = tokio::fs::remove_file(&tmp_path).await;
-            return Err(format!("Ошибка сохранения {}: {e}", tmp_path.display()));
+            return Err(format!("Failed to save {}: {e}", tmp_path.display()));
         }
         #[cfg(target_os = "windows")]
         if target_path.exists() {
-            let _ = tokio::fs::remove_file(&target_path).await;
+            let bak_path = m_dir.join(format!("{}.bak", file.filename));
+            let _ = tokio::fs::remove_file(&bak_path).await;
+            let _ = tokio::fs::rename(&target_path, &bak_path).await;
+            if let Err(e) = tokio::fs::rename(&tmp_path, &target_path).await {
+                let _ = tokio::fs::rename(&bak_path, &target_path).await;
+                let _ = tokio::fs::remove_file(&tmp_path).await;
+                return Err(format!("Failed to save {}: {e}", target_path.display()));
+            }
+            let _ = tokio::fs::remove_file(&bak_path).await;
         }
+        #[cfg(not(target_os = "windows"))]
         if let Err(e) = tokio::fs::rename(&tmp_path, &target_path).await {
             let _ = tokio::fs::remove_file(&tmp_path).await;
-            return Err(format!("Ошибка сохранения {}: {e}", target_path.display()));
+            return Err(format!("Failed to save {}: {e}", target_path.display()));
         }
 
         // Remove stale meta entry for same project or filename
@@ -379,9 +445,11 @@ pub async fn install_mod_with_deps(
                         .send()
                         .await
                     {
-                        if let Ok(v) = resp.json::<RawVersion>().await {
-                            if !visited.contains(&v.project_id) {
-                                queue.push_back(v.project_id);
+                        if resp.status().is_success() {
+                            if let Ok(v) = resp.json::<RawVersion>().await {
+                                if !visited.contains(&v.project_id) {
+                                    queue.push_back(v.project_id);
+                                }
                             }
                         }
                     }
@@ -398,6 +466,139 @@ pub async fn install_mod_with_deps(
     })
 }
 
+pub async fn install_content_pack(
+    client: &Client,
+    data_dir: &Path,
+    profile_id: &str,
+    mc_version: &str,
+    project_id: &str,
+    content_type: &str, // "resourcepack" | "shader" | "datapack"
+    strict_hash: bool,
+) -> Result<String, String> {
+    validate_project_id(project_id)?;
+    let folder = match content_type {
+        "resourcepack" => "resourcepacks",
+        "shader" => "shaderpacks",
+        "datapack" => "datapacks",
+        _ => return Err(format!("Unsupported content type: {content_type}")),
+    };
+    let target_dir = instance_dir(data_dir, profile_id).join(folder);
+    fs::create_dir_all(&target_dir).map_err(|e| format!("Failed to create {folder}: {e}"))?;
+
+    let versions_param = serde_json::to_string(&[mc_version]).map_err(|e| e.to_string())?;
+    let ver_resp = client
+        .get(format!("{MODRINTH_API}/project/{project_id}/version"))
+        .query(&[("game_versions", versions_param.as_str())])
+        .send()
+        .await
+        .map_err(|e| format!("Modrinth request failed: {e}"))?;
+    if !ver_resp.status().is_success() {
+        return Err(format!("Modrinth returned HTTP {}", ver_resp.status()));
+    }
+    let versions: Vec<RawVersion> = ver_resp.json().await.map_err(|e| e.to_string())?;
+    let chosen = versions
+        .into_iter()
+        .next()
+        .ok_or_else(|| format!("No compatible version found for Minecraft {mc_version}"))?;
+    let file = chosen
+        .files
+        .iter()
+        .find(|f| f.primary)
+        .or_else(|| chosen.files.first())
+        .ok_or_else(|| "Selected version has no downloadable files".to_string())?;
+    validate_file_name(&file.filename)?;
+    validate_download_url(&file.url)?;
+
+    let dl_resp = client.get(&file.url).send().await.map_err(|e| e.to_string())?;
+    if !dl_resp.status().is_success() {
+        return Err(format!("Download failed (HTTP {})", dl_resp.status()));
+    }
+    let bytes = dl_resp.bytes().await.map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > MAX_MOD_FILE_BYTES {
+        return Err("File exceeds 128 MiB safety limit".to_string());
+    }
+    let mut verified = false;
+    if let Some(hashes) = &file.hashes {
+        if let Some(s512) = hashes.sha512.as_deref().filter(|s| !s.is_empty()) {
+            verify_sha512(&bytes, s512)?;
+            verified = true;
+        } else if let Some(s1) = hashes.sha1.as_deref().filter(|s| !s.is_empty()) {
+            verify_sha1(&bytes, s1)?;
+            verified = true;
+        }
+    }
+    if strict_hash && !verified {
+        return Err(format!("Missing hash for {}", file.filename));
+    }
+
+    let out_path = target_dir.join(&file.filename);
+    write_atomic(&out_path, &bytes)?;
+    Ok(file.filename.clone())
+}
+
+pub async fn check_mod_updates(
+    client: &Client,
+    data_dir: &Path,
+    folder_key: &str,
+    mc_version: &str,
+    loader: &str,
+) -> Result<Vec<crate::models::ModUpdateInfo>, String> {
+    let meta = load_mod_meta(data_dir, folder_key);
+    let m_dir = mods_dir(data_dir, folder_key);
+    let mut hash_to_meta: HashMap<String, ModMetaEntry> = HashMap::new();
+    for entry in meta {
+        let exists = m_dir.join(&entry.file_name).exists()
+            || m_dir.join(format!("{}.disabled", entry.file_name)).exists();
+        if !exists {
+            continue;
+        }
+        if let Some(h) = entry.sha512.as_ref().filter(|s| !s.is_empty()) {
+            hash_to_meta.insert(h.to_ascii_lowercase(), entry);
+        }
+    }
+    if hash_to_meta.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let hashes: Vec<String> = hash_to_meta.keys().cloned().collect();
+    let payload = serde_json::json!({
+        "hashes": hashes,
+        "algorithm": "sha512",
+        "loaders": [loader],
+        "game_versions": [mc_version],
+    });
+
+    let resp = client
+        .post(format!("{MODRINTH_API}/version_files/update"))
+        .json(&payload)
+        .send()
+        .await
+        .map_err(|e| format!("Failed to check mod updates: {e}"))?;
+
+    if !resp.status().is_success() {
+        return Err(format!("Modrinth update API returned HTTP {}", resp.status()));
+    }
+
+    let map: HashMap<String, RawVersion> = resp.json().await.map_err(|e| e.to_string())?;
+    let mut updates = Vec::new();
+    for (hash, latest) in map {
+        if let Some(cur) = hash_to_meta.get(&hash.to_ascii_lowercase()) {
+            if latest.id != cur.version_id {
+                updates.push(crate::models::ModUpdateInfo {
+                    project_id: cur.project_id.clone(),
+                    file_name: cur.file_name.clone(),
+                    name: cur.name.clone(),
+                    current_version: cur.version_number.clone(),
+                    latest_version_id: latest.id,
+                    latest_version_number: latest.version_number,
+                });
+            }
+        }
+    }
+    updates.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    Ok(updates)
+}
+
 pub fn list_installed_mods(data_dir: &Path, profile_id: &str) -> Result<Vec<InstalledMod>, String> {
     let m_dir = mods_dir(data_dir, profile_id);
     if !m_dir.exists() {
@@ -411,7 +612,7 @@ pub fn list_installed_mods(data_dir: &Path, profile_id: &str) -> Result<Vec<Inst
     }
 
     let mut mods = Vec::new();
-    let entries = fs::read_dir(&m_dir).map_err(|e| format!("Ошибка чтения папки mods: {e}"))?;
+    let entries = fs::read_dir(&m_dir).map_err(|e| format!("Failed to read mods folder: {e}"))?;
 
     for entry in entries.flatten() {
         let path = entry.path();
@@ -465,7 +666,7 @@ pub fn toggle_mod(data_dir: &Path, profile_id: &str, file_name: &str) -> Result<
     let m_dir = mods_dir(data_dir, profile_id);
     let current_path = m_dir.join(file_name);
     if !current_path.exists() {
-        return Err(format!("Файл мода {file_name} не найден"));
+        return Err(format!("Mod file {file_name} not found"));
     }
 
     let (new_name, new_enabled) = if let Some(stripped) = file_name.strip_suffix(".disabled") {
@@ -476,10 +677,12 @@ pub fn toggle_mod(data_dir: &Path, profile_id: &str, file_name: &str) -> Result<
 
     let target_path = m_dir.join(&new_name);
     if target_path.exists() {
-        let _ = fs::remove_file(&target_path);
+        return Err(format!(
+            "Cannot toggle {file_name}: {new_name} already exists in mods folder"
+        ));
     }
     fs::rename(&current_path, &target_path)
-        .map_err(|e| format!("Не удалось переименовать мод: {e}"))?;
+        .map_err(|e| format!("Failed to rename mod: {e}"))?;
 
     Ok(new_enabled)
 }
@@ -489,13 +692,13 @@ pub fn delete_mod(data_dir: &Path, profile_id: &str, file_name: &str) -> Result<
     let m_dir = mods_dir(data_dir, profile_id);
     let target_path = m_dir.join(file_name);
     if target_path.exists() {
-        fs::remove_file(&target_path).map_err(|e| format!("Не удалось удалить мод: {e}"))?;
+        fs::remove_file(&target_path).map_err(|e| format!("Failed to delete mod: {e}"))?;
     }
 
     let base_jar = file_name.strip_suffix(".disabled").unwrap_or(file_name);
     let mut meta = load_mod_meta(data_dir, profile_id);
     meta.retain(|m| m.file_name != base_jar);
-    let _ = save_mod_meta(data_dir, profile_id, &meta);
+    save_mod_meta(data_dir, profile_id, &meta)?;
 
     Ok(())
 }
@@ -550,7 +753,18 @@ pub fn audit_profile_mods(
         };
 
         let size_bytes = item.metadata().map(|m| m.len()).unwrap_or(0);
-        let actual_hash = sha512_file(&path)?;
+        let Ok(actual_hash) = sha512_file(&path) else {
+            unverified += 1;
+            entries.push(ModAuditEntry {
+                file_name: raw_name.to_string(),
+                name: base_jar.strip_suffix(".jar").unwrap_or(base_jar).to_string(),
+                status: "unverified".to_string(),
+                sha512_short: "unreadable".to_string(),
+                expected_sha512_short: None,
+                size_bytes,
+            });
+            continue;
+        };
         let sha512_short: String = actual_hash.chars().take(16).collect();
 
         let (name, status, expected_sha512_short) = match meta_by_file.get(base_jar) {

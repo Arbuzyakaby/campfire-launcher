@@ -17,9 +17,35 @@ pub fn write_atomic(path: &Path, content: &[u8]) -> Result<(), String> {
         let _ = fs::remove_file(&tmp_path);
         return Err(format!("Failed to write {}: {e}", tmp_path.display()));
     }
+    // Sync data to disk before replacing target
+    if let Ok(file) = fs::OpenOptions::new().read(true).open(&tmp_path) {
+        let _ = file.sync_all();
+    }
     #[cfg(target_os = "windows")]
-    if path.exists() {
-        let _ = fs::remove_file(path);
+    {
+        if path.exists() {
+            let bak_path = path.with_file_name(format!("{file_name}.bak"));
+            let _ = fs::remove_file(&bak_path);
+            if let Err(e) = fs::rename(path, &bak_path) {
+                let _ = fs::remove_file(&tmp_path);
+                return Err(format!(
+                    "Failed to backup existing {} before replace: {e}",
+                    path.display()
+                ));
+            }
+            if let Err(e) = fs::rename(&tmp_path, path) {
+                // Roll back backup if replacing failed
+                let _ = fs::rename(&bak_path, path);
+                let _ = fs::remove_file(&tmp_path);
+                return Err(format!(
+                    "Failed to rename {} to {}: {e}",
+                    tmp_path.display(),
+                    path.display()
+                ));
+            }
+            let _ = fs::remove_file(&bak_path);
+            return Ok(());
+        }
     }
     if let Err(e) = fs::rename(&tmp_path, path) {
         let _ = fs::remove_file(&tmp_path);
@@ -50,14 +76,30 @@ fn profiles_path() -> PathBuf {
     config_dir().join("profiles.json")
 }
 
+fn backup_corrupt_file(path: &Path) {
+    if path.exists() {
+        let bak = path.with_file_name(format!(
+            "{}.corrupt.{}.bak",
+            path.file_name().and_then(|n| n.to_str()).unwrap_or("config"),
+            chrono::Local::now().format("%Y%m%d%H%M%S")
+        ));
+        let _ = fs::copy(path, bak);
+    }
+}
+
 pub fn load_settings() -> LauncherSettings {
     let path = settings_path();
     if let Ok(content) = fs::read_to_string(&path) {
-        if let Ok(mut settings) = serde_json::from_str::<LauncherSettings>(&content) {
-            if settings.data_dir.trim().is_empty() {
-                settings.data_dir = default_data_dir().to_string_lossy().to_string();
+        match serde_json::from_str::<LauncherSettings>(&content) {
+            Ok(mut settings) => {
+                if settings.data_dir.trim().is_empty() {
+                    settings.data_dir = default_data_dir().to_string_lossy().to_string();
+                }
+                return settings;
             }
-            return settings;
+            Err(_) => {
+                backup_corrupt_file(&path);
+            }
         }
     }
 
@@ -78,6 +120,9 @@ pub fn load_settings() -> LauncherSettings {
         auto_select_java: true,
         language: "auto".to_string(),
         strict_hash_verification: true,
+        reduced_motion: false,
+        ember_intensity: "normal".to_string(),
+        auto_backup_on_launch: false,
     };
     let _ = save_settings(&defaults);
     defaults
@@ -97,8 +142,11 @@ pub fn save_settings(settings: &LauncherSettings) -> Result<(), String> {
 pub fn load_profiles() -> Vec<Profile> {
     let path = profiles_path();
     if let Ok(content) = fs::read_to_string(&path) {
-        if let Ok(profiles) = serde_json::from_str::<Vec<Profile>>(&content) {
-            return profiles;
+        match serde_json::from_str::<Vec<Profile>>(&content) {
+            Ok(profiles) => return profiles,
+            Err(_) => {
+                backup_corrupt_file(&path);
+            }
         }
     }
     Vec::new()
@@ -133,7 +181,9 @@ pub fn sanitize_folder_name(name: &str) -> String {
         return "instance".to_string();
     }
 
-    let upper = cleaned.to_ascii_uppercase();
+    // Check stem before first '.' so names like "CON.txt" or "NUL.foo" are also caught
+    let stem = cleaned.split('.').next().unwrap_or(&cleaned);
+    let upper = stem.trim().to_ascii_uppercase();
     let is_reserved = matches!(
         upper.as_str(),
         "CON"

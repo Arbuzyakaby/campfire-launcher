@@ -21,14 +21,19 @@ interface LaunchPanelProps {
 function inferStepIndex(stage: string | undefined): number {
   if (!stage) return 0;
   const s = stage.toLowerCase();
-  if (s.includes("запуск minecraft")) return 3;
-  if (s.includes("ресурс") || s.includes("ассет")) return 2;
+  if (s.includes("запуск minecraft") || s.includes("launching minecraft")) return 3;
+  if (s.includes("ресурс") || s.includes("ассет") || s.includes("asset") || s.includes("resource")) {
+    return 2;
+  }
   if (
     s.includes("библиотек") ||
+    s.includes("librar") ||
     s.includes("клиент") ||
+    s.includes("client") ||
     s.includes("neoforge") ||
     s.includes("fabric") ||
-    s.includes("процессор")
+    s.includes("процессор") ||
+    s.includes("processor")
   ) {
     return 1;
   }
@@ -54,12 +59,18 @@ export const LaunchPanel = memo(function LaunchPanel({
   onOpenConsole,
   onStop,
 }: LaunchPanelProps) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [collapsed, setCollapsed] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
 
   const isPreparing = gameStatus.status === "preparing";
   const isRunning = gameStatus.status === "running";
+
+  useEffect(() => {
+    if (isPreparing) {
+      setCollapsed(false);
+    }
+  }, [isPreparing, profile?.id]);
 
   useEffect(() => {
     if (!isPreparing) {
@@ -113,7 +124,8 @@ export const LaunchPanel = memo(function LaunchPanel({
 
   const stageText = progress?.stage || t("launch.preparing");
   const hasCounts = Boolean(progress && progress.total > 0);
-  const percent = hasCounts ? Math.round(progress!.percent) : 0;
+  const clampedPercent = hasCounts ? Math.max(0, Math.min(100, progress!.percent)) : 0;
+  const percent = Math.round(clampedPercent);
   const activeStep = inferStepIndex(progress?.stage);
 
   if (collapsed) {
@@ -126,7 +138,7 @@ export const LaunchPanel = memo(function LaunchPanel({
           <progress
             className="cf-progress cf-progress-compact"
             max={100}
-            value={hasCounts ? progress!.percent : undefined}
+            value={hasCounts ? clampedPercent : undefined}
             aria-label={stageText}
           />
         </div>
@@ -136,7 +148,7 @@ export const LaunchPanel = memo(function LaunchPanel({
         <button
           type="button"
           className="btn btn-ghost btn-icon"
-          title="Развернуть меню загрузки"
+          title={lang === "ru" ? "Развернуть меню загрузки" : "Expand launch panel"}
           onClick={() => setCollapsed(false)}
         >
           <ChevronUp size={16} />
@@ -157,7 +169,7 @@ export const LaunchPanel = memo(function LaunchPanel({
           </div>
           <div>
             <div className="launch-panel-title">
-              <span>{profile?.name ?? "Запуск Minecraft"}</span>
+              <span>{profile?.name ?? (lang === "ru" ? "Запуск Minecraft" : "Launching Minecraft")}</span>
               {profile && (
                 <span className="launch-loader-pill">
                   {profile.mcVersion} · {loaderLabel(profile.loader)}
@@ -169,7 +181,7 @@ export const LaunchPanel = memo(function LaunchPanel({
         </div>
 
         <div className="launch-panel-actions">
-          <span className="launch-elapsed" title="Прошло времени">
+          <span className="launch-elapsed" title={lang === "ru" ? "Прошло времени" : "Elapsed time"}>
             {formatElapsed(elapsedSec)}
           </span>
           <button
@@ -184,7 +196,7 @@ export const LaunchPanel = memo(function LaunchPanel({
           <button
             type="button"
             className="btn btn-ghost btn-icon"
-            title="Свернуть"
+            title={lang === "ru" ? "Свернуть" : "Collapse"}
             onClick={() => setCollapsed(true)}
           >
             <ChevronDown size={16} />
@@ -197,7 +209,7 @@ export const LaunchPanel = memo(function LaunchPanel({
           <progress
             className="cf-progress"
             max={100}
-            value={hasCounts ? progress!.percent : undefined}
+            value={hasCounts ? clampedPercent : undefined}
             aria-label={stageText}
           />
           <div className="launch-progress-meta">

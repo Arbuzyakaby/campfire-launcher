@@ -89,24 +89,30 @@ fn detect_source_label(path: &str, hint: Option<&str>) -> String {
     if let Some(h) = hint {
         return h.to_string();
     }
-    let lower = path.to_ascii_lowercase();
-    if lower.contains("minecraft launcher\\runtime")
-        || lower.contains("microsoft.4297127d64ec6")
-        || lower.contains(".minecraft\\runtime")
+    let normalized = path.replace('\\', "/").to_ascii_lowercase();
+    if normalized.contains("minecraft launcher/runtime")
+        || normalized.contains("microsoft.4297127d64ec6")
+        || normalized.contains(".minecraft/runtime")
     {
         "Minecraft Runtime".to_string()
-    } else if lower.contains("\\.jdks\\") {
+    } else if normalized.contains("/.jdks/") {
         "JetBrains JDK".to_string()
-    } else if lower.contains("\\scoop\\") {
+    } else if normalized.contains("/scoop/") {
         "Scoop".to_string()
-    } else if lower.contains("\\.gradle\\") {
+    } else if normalized.contains("/.gradle/") {
         "Gradle JDK".to_string()
-    } else if lower.contains("program files") || lower.contains("\\programs\\") {
-        "Системная".to_string()
-    } else if lower == "java" || lower == "java.exe" {
+    } else if normalized.contains("/.sdkman/") {
+        "SDKMAN".to_string()
+    } else if normalized.contains("program files")
+        || normalized.contains("/programs/")
+        || normalized.starts_with("/usr/")
+        || normalized.starts_with("/library/java/")
+    {
+        "System".to_string()
+    } else if normalized == "java" || normalized == "java.exe" {
         "PATH".to_string()
     } else {
-        "Вручную".to_string()
+        "Manual".to_string()
     }
 }
 
@@ -115,7 +121,7 @@ pub fn check_java_with_source(java_path: &str, source_hint: Option<&str>) -> Jav
     if trimmed.is_empty() {
         return JavaInfo {
             path: String::new(),
-            version: "Не указан путь".to_string(),
+            version: "Path not specified".to_string(),
             valid: false,
             major_version: None,
             vendor: String::new(),
@@ -136,7 +142,34 @@ pub fn check_java_with_source(java_path: &str, source_hint: Option<&str>) -> Jav
         };
     }
 
-    let mut cmd = Command::new(trimmed);
+    // On Windows, javaw.exe produces no stdout/stderr for -version; probe sibling java.exe instead
+    let probe_path: PathBuf = {
+        let p = Path::new(trimmed);
+        let lower_name = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(|s| s.to_ascii_lowercase())
+            .unwrap_or_default();
+        if lower_name == "javaw.exe" {
+            let sibling = p.with_file_name("java.exe");
+            if sibling.is_file() {
+                sibling
+            } else {
+                p.to_path_buf()
+            }
+        } else if lower_name == "javaw" {
+            let sibling = p.with_file_name("java");
+            if sibling.is_file() {
+                sibling
+            } else {
+                p.to_path_buf()
+            }
+        } else {
+            p.to_path_buf()
+        }
+    };
+
+    let mut cmd = Command::new(&probe_path);
     cmd.arg("-version");
     #[cfg(target_os = "windows")]
     cmd.creation_flags(CREATE_NO_WINDOW);
@@ -265,7 +298,11 @@ fn canonical_key(path: &Path) -> String {
     let normalized = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let s = normalized.to_string_lossy();
     let stripped = s.strip_prefix(r"\\?\").unwrap_or(&s);
-    stripped.to_ascii_lowercase()
+    if cfg!(target_os = "windows") {
+        stripped.to_ascii_lowercase()
+    } else {
+        stripped.to_string()
+    }
 }
 
 pub fn detect_java_installations() -> Vec<JavaInfo> {
@@ -308,7 +345,7 @@ pub fn detect_java_installations() -> Vec<JavaInfo> {
             "C:\\Program Files (x86)\\Eclipse Adoptium",
         ];
         for root in system_roots {
-            scan_parent_dir(Path::new(root), "Системная", &mut candidates);
+            scan_parent_dir(Path::new(root), "System", &mut candidates);
         }
 
         if let Ok(local_app) = std::env::var("LOCALAPPDATA") {
@@ -321,7 +358,7 @@ pub fn detect_java_installations() -> Vec<JavaInfo> {
                 "Amazon Corretto",
                 "Java",
             ] {
-                scan_parent_dir(&local_p.join("Programs").join(vendor), "Системная", &mut candidates);
+                scan_parent_dir(&local_p.join("Programs").join(vendor), "System", &mut candidates);
             }
             // Microsoft Store Minecraft Launcher Java runtimes
             scan_minecraft_runtimes(
@@ -375,13 +412,36 @@ pub fn detect_java_installations() -> Vec<JavaInfo> {
 
     #[cfg(not(target_os = "windows"))]
     {
-        for root in ["/usr/lib/jvm", "/Library/Java/JavaVirtualMachines"] {
-            scan_parent_dir(Path::new(root), "Системная", &mut candidates);
+        for root in ["/usr/lib/jvm", "/usr/local/lib/jvm", "/opt"] {
+            scan_parent_dir(Path::new(root), "System", &mut candidates);
+        }
+        // macOS JDK bundles place the binary at <jdk>/Contents/Home/bin/java
+        let mac_root = Path::new("/Library/Java/JavaVirtualMachines");
+        if let Ok(entries) = std::fs::read_dir(mac_root) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.is_dir() {
+                    push_if_java_in_dir(&p.join("Contents").join("Home"), "System", &mut candidates);
+                    push_if_java_in_dir(&p, "System", &mut candidates);
+                }
+            }
         }
         if let Ok(home) = std::env::var("HOME") {
             let h = PathBuf::from(home);
             scan_parent_dir(&h.join(".jdks"), "JetBrains JDK", &mut candidates);
+            scan_parent_dir(&h.join(".gradle").join("jdks"), "Gradle JDK", &mut candidates);
             scan_parent_dir(&h.join(".sdkman/candidates/java"), "SDKMAN", &mut candidates);
+            scan_parent_dir(&h.join(".asdf/installs/java"), "asdf", &mut candidates);
+            scan_parent_dir(&h.join(".local/share/mise/installs/java"), "mise", &mut candidates);
+            let mac_user_jvm = h.join("Library/Java/JavaVirtualMachines");
+            if let Ok(entries) = std::fs::read_dir(&mac_user_jvm) {
+                for entry in entries.flatten() {
+                    let p = entry.path();
+                    if p.is_dir() {
+                        push_if_java_in_dir(&p.join("Contents").join("Home"), "System", &mut candidates);
+                    }
+                }
+            }
         }
     }
 
@@ -475,10 +535,7 @@ pub fn recommended_java_major(mc_version: &str) -> u32 {
             if minor >= 21 || (minor == 20 && patch >= 5) {
                 return 21;
             }
-            if minor >= 18 {
-                return 17;
-            }
-            if minor == 17 {
+            if minor >= 17 {
                 return 17;
             }
             return 8;
@@ -506,14 +563,15 @@ pub fn select_best_java(
             selected: None,
             status: "missing".to_string(),
             reason: format!(
-                "Java не найдена. Для Minecraft {mc_version} требуется Java {required}."
+                "Java not found. Minecraft {mc_version} requires Java {required}."
             ),
         };
     }
 
-    let pref_lower = preferred_path
-        .map(|s| s.trim().to_ascii_lowercase())
-        .filter(|s| !s.is_empty());
+    let pref_key = preferred_path
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| canonical_key(Path::new(s)));
 
     // Score each candidate: higher is better
     let score_java = |j: &JavaInfo| -> (i32, i32, i32, i32) {
@@ -522,8 +580,6 @@ pub fn select_best_java(
             4 // exact match
         } else if required >= 17 && major > required {
             3 // newer compatible JDK (e.g. Java 21 for MC 1.20.1)
-        } else if required == 8 && major == 8 {
-            4
         } else if required == 17 && major == 16 {
             2
         } else if major > 0 {
@@ -532,9 +588,9 @@ pub fn select_best_java(
             0
         };
         let is_64 = if j.arch != "32-bit" { 1 } else { 0 };
-        let is_preferred = pref_lower
+        let is_preferred = pref_key
             .as_deref()
-            .map(|p| j.path.to_ascii_lowercase() == p)
+            .map(|p| canonical_key(Path::new(&j.path)) == p)
             .unwrap_or(false) as i32;
         // For compatible (> required), prefer the closest major above required (e.g. 21 over 25 for 17)
         let closeness = if major >= required {
@@ -556,24 +612,18 @@ pub fn select_best_java(
             let (status, reason) = if major == required {
                 (
                     "exact".to_string(),
-                    format!(
-                        "Идеально подходит: {} (Java {})",
-                        chosen.vendor, major
-                    ),
+                    format!("{} (Java {})", chosen.vendor, major),
                 )
             } else if required >= 17 && major > required {
                 (
                     "compatible".to_string(),
-                    format!(
-                        "Совместимо: {} (Java {}, рекомендуется Java {})",
-                        chosen.vendor, major, required
-                    ),
+                    format!("{} (Java {}, recommended Java {})", chosen.vendor, major, required),
                 )
             } else {
                 (
                     "mismatch".to_string(),
                     format!(
-                        "Для Minecraft {} нужна Java {}, найдена только Java {}",
+                        "Minecraft {} requires Java {}, found Java {}",
                         mc_version,
                         required,
                         if major > 0 {
@@ -598,7 +648,7 @@ pub fn select_best_java(
             required_major: required,
             selected: None,
             status: "missing".to_string(),
-            reason: format!("Не найдена Java {required} для Minecraft {mc_version}"),
+            reason: format!("Java {required} not found for Minecraft {mc_version}"),
         },
     }
 }

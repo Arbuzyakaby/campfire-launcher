@@ -1,6 +1,6 @@
 [package]
 name = "campfire-launcher"
-version = "1.5.0"
+version = "2.0.0"
 description = "Lightweight, cozy Minecraft launcher with easy Modrinth mod management"
 authors = ["Campfire Launcher"]
 edition = "2021"

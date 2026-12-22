@@ -27,6 +27,71 @@ function formatBytes(bytes: number, mbLabel: string, kbLabel: string): string {
   return `${Math.max(1, Math.round(bytes / 1024))} ${kbLabel}`;
 }
 
+function renderInlineMarkdown(text: string): React.ReactNode[] {
+  const parts = text.split(/(`[^`]+`|\*\*[^*]+\*\*)/g);
+  return parts.map((part, i) => {
+    if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
+      return (
+        <code
+          key={i}
+          style={{
+            background: "rgba(255,255,255,0.08)",
+            padding: "1px 5px",
+            borderRadius: 4,
+            fontSize: "0.9em",
+          }}
+        >
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+      return <strong key={i}>{part.slice(2, -2)}</strong>;
+    }
+    return <span key={i}>{part}</span>;
+  });
+}
+
+function renderReleaseNotes(markdown: string) {
+  const lines = markdown.trim().split(/\r?\n/);
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+      {lines.map((raw, idx) => {
+        const line = raw.trim();
+        if (!line) return <div key={idx} style={{ height: 4 }} />;
+        if (line.startsWith("### ")) {
+          return (
+            <div key={idx} style={{ fontWeight: 700, fontSize: 12.5, marginTop: 4 }}>
+              {renderInlineMarkdown(line.slice(4))}
+            </div>
+          );
+        }
+        if (line.startsWith("## ") || line.startsWith("# ")) {
+          const text = line.replace(/^#{1,2}\s+/, "");
+          return (
+            <div key={idx} style={{ fontWeight: 800, fontSize: 13.5, marginTop: 6 }}>
+              {renderInlineMarkdown(text)}
+            </div>
+          );
+        }
+        if (line.startsWith("- ") || line.startsWith("* ")) {
+          return (
+            <div key={idx} style={{ paddingLeft: 12, display: "flex", gap: 6, fontSize: 12.5 }}>
+              <span style={{ opacity: 0.6 }}>•</span>
+              <span>{renderInlineMarkdown(line.slice(2))}</span>
+            </div>
+          );
+        }
+        return (
+          <div key={idx} style={{ fontSize: 12.5 }}>
+            {renderInlineMarkdown(line)}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 export const UpdateBanner = memo(function UpdateBanner({
   updateInfo,
   installing,
@@ -34,14 +99,18 @@ export const UpdateBanner = memo(function UpdateBanner({
   onInstall,
   onDismiss,
 }: Props) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [showNotes, setShowNotes] = useState(false);
 
-  const percent = progress ? Math.round(progress.percent) : 0;
+  const percent = progress ? Math.max(0, Math.min(100, Math.round(progress.percent))) : 0;
   const hasTotal = Boolean(progress && progress.totalBytes > 0);
 
   return (
-    <div className="update-banner" role="region" aria-label="Доступно обновление">
+    <div
+      className="update-banner"
+      role="region"
+      aria-label={lang === "ru" ? "Доступно обновление" : "Update available"}
+    >
       <div className="update-banner-main">
         <div className="update-banner-icon">
           <Sparkles size={18} />
@@ -100,7 +169,7 @@ export const UpdateBanner = memo(function UpdateBanner({
               type="button"
               className="btn btn-primary"
               style={{ padding: "8px 15px", fontSize: 12.5 }}
-              onClick={() => openUrl(updateInfo.releaseUrl).catch(() => {})}
+              onClick={() => openUrl(updateInfo.releaseUrl).catch((e) => console.error(e))}
             >
               <ExternalLink size={14} />
               {t("update.openRelease")}
@@ -111,7 +180,11 @@ export const UpdateBanner = memo(function UpdateBanner({
             <button
               type="button"
               className="btn btn-ghost btn-icon"
-              aria-label="Скрыть уведомление об обновлении"
+              aria-label={
+                lang === "ru"
+                  ? "Скрыть уведомление об обновлении"
+                  : "Dismiss update notification"
+              }
               onClick={onDismiss}
             >
               <X size={15} />
@@ -125,7 +198,7 @@ export const UpdateBanner = memo(function UpdateBanner({
           <progress
             className="cf-progress cf-progress-compact"
             max={100}
-            value={hasTotal ? progress!.percent : undefined}
+            value={hasTotal ? Math.max(0, Math.min(100, progress!.percent)) : undefined}
           />
           <div className="update-progress-meta">
             <span>{progress?.stage ?? t("common.downloading")}</span>
@@ -144,7 +217,7 @@ export const UpdateBanner = memo(function UpdateBanner({
 
       {showNotes && !installing && updateInfo.releaseNotes.trim() && (
         <div className="update-notes-box">
-          {updateInfo.releaseNotes.trim()}
+          {renderReleaseNotes(updateInfo.releaseNotes)}
         </div>
       )}
     </div>

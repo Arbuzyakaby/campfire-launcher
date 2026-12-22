@@ -17,6 +17,9 @@ export interface LauncherSettings {
   autoSelectJava: boolean;
   language: "auto" | "en" | "ru";
   strictHashVerification: boolean;
+  reducedMotion?: boolean;
+  emberIntensity?: "off" | "subtle" | "normal";
+  autoBackupOnLaunch?: boolean;
 }
 
 export interface Profile {
@@ -31,7 +34,33 @@ export interface Profile {
   lastPlayed: string | null;
   ramMb: number | null;
   javaPath?: string | null;
+  favorite?: boolean;
+  playtimeSeconds?: number;
+  customJvmArgs?: string | null;
+  windowWidth?: number | null;
+  windowHeight?: number | null;
+  fullscreen?: boolean | null;
+  notes?: string | null;
 }
+
+export interface ProfilePatch {
+  name?: string;
+  iconColor?: string;
+  ramMb?: number;
+  clearRam?: boolean;
+  javaPath?: string;
+  clearJava?: boolean;
+  favorite?: boolean;
+  customJvmArgs?: string;
+  clearJvmArgs?: boolean;
+  windowWidth?: number;
+  windowHeight?: number;
+  fullscreen?: boolean;
+  clearResolution?: boolean;
+  notes?: string;
+}
+
+export type ContentType = "mod" | "resourcepack" | "shader" | "datapack";
 
 export interface McVersionSummary {
   id: string;
@@ -90,6 +119,15 @@ export interface InstalledMod {
   description: string | null;
 }
 
+export interface ModUpdateInfo {
+  projectId: string;
+  fileName: string;
+  name: string;
+  currentVersion: string;
+  latestVersionId: string;
+  latestVersionNumber: string;
+}
+
 export interface ModrinthHit {
   projectId: string;
   slug: string;
@@ -114,7 +152,7 @@ export interface InstallModResult {
   skipped: string[];
 }
 
-export type TabId = "profiles" | "mods" | "console" | "settings";
+export type TabId = "profiles" | "mods" | "worlds" | "console" | "settings";
 
 export interface ToastItem {
   id: number;
@@ -172,4 +210,40 @@ export interface UpdateProgress {
   downloadedBytes: number;
   totalBytes: number;
   percent: number;
+}
+
+export interface SystemInfo {
+  totalRamMb: number;
+  recommendedRamMb: number;
+  osName: string;
+  arch: string;
+}
+
+export interface WorldInfo {
+  folderName: string;
+  name: string;
+  sizeBytes: number;
+  lastModified: string | null;
+  iconBase64: string | null;
+}
+
+export interface BackupInfo {
+  fileName: string;
+  worldName: string;
+  sizeBytes: number;
+  createdAt: string | null;
+}
+
+export interface ScreenshotInfo {
+  fileName: string;
+  sizeBytes: number;
+  createdAt: string | null;
+  dataUrl: string | null;
+}
+
+export interface ContentFileInfo {
+  fileName: string;
+  enabled: boolean;
+  sizeBytes: number;
+  contentType: string;
 }

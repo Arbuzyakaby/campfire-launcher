@@ -1,11 +1,14 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
+  Archive,
   Check,
   Clock,
   Coffee,
   Compass,
+  Copy,
   Download,
+  Edit3,
   Flame,
   Loader2,
   Package,
@@ -13,6 +16,7 @@ import {
   Plus,
   Sparkles,
   Square,
+  Star,
   Trash2,
 } from "lucide-react";
 import { api } from "../api";
@@ -35,6 +39,10 @@ interface Props {
   onLaunch: (profile: Profile) => void;
   onStop: () => void;
   onOpenMods: (profile: Profile) => void;
+  onEdit?: (profile: Profile) => void;
+  onDuplicate?: (profile: Profile) => void;
+  onToggleFavorite?: (profile: Profile) => void;
+  onExport?: (profile: Profile) => void;
   onDelete: (profile: Profile) => void;
   onToast: (type: "success" | "error" | "info", text: string) => void;
 }
@@ -43,6 +51,16 @@ function formatDownloads(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
   if (n >= 1_000) return `${(n / 1_000).toFixed(0)}K`;
   return String(n);
+}
+
+function formatPlaytime(seconds: number | undefined, lang: "en" | "ru"): string | null {
+  if (!seconds || seconds < 60) return null;
+  const hrs = Math.floor(seconds / 3600);
+  const mins = Math.floor((seconds % 3600) / 60);
+  if (hrs > 0) {
+    return lang === "ru" ? `${hrs} ч ${mins} мин` : `${hrs}h ${mins}m`;
+  }
+  return lang === "ru" ? `${mins} мин` : `${mins}m`;
 }
 
 function formatLastPlayed(iso: string | null, lang: "en" | "ru"): string {
@@ -94,6 +112,10 @@ export const ProfilesView = memo(function ProfilesView({
   onLaunch,
   onStop,
   onOpenMods,
+  onEdit,
+  onDuplicate,
+  onToggleFavorite,
+  onExport,
   onDelete,
   onToast,
 }: Props) {
@@ -431,6 +453,9 @@ export const ProfilesView = memo(function ProfilesView({
               <div className="hero-last-played">
                 <Clock size={13} />
                 {formatLastPlayed(activeProfile.lastPlayed, lang)}
+                {formatPlaytime(activeProfile.playtimeSeconds, lang) && (
+                  <span> · {formatPlaytime(activeProfile.playtimeSeconds, lang)}</span>
+                )}
               </div>
             </div>
           </div>
@@ -464,6 +489,62 @@ export const ProfilesView = memo(function ProfilesView({
               >
                 <Package size={16} />
                 {t("common.mods")}
+              </button>
+            )}
+
+            {onToggleFavorite && (
+              <button
+                type="button"
+                className="btn btn-glass btn-icon"
+                title={
+                  activeProfile.favorite
+                    ? lang === "ru"
+                      ? "Убрать из избранного"
+                      : "Remove from favorites"
+                    : lang === "ru"
+                    ? "В избранное"
+                    : "Add to favorites"
+                }
+                onClick={() => onToggleFavorite(activeProfile)}
+              >
+                <Star
+                  size={16}
+                  fill={activeProfile.favorite ? "#f59e0b" : "none"}
+                  style={{ color: activeProfile.favorite ? "#f59e0b" : undefined }}
+                />
+              </button>
+            )}
+
+            {onEdit && (
+              <button
+                type="button"
+                className="btn btn-glass btn-icon"
+                title={lang === "ru" ? "Настройки сборки" : "Edit instance"}
+                onClick={() => onEdit(activeProfile)}
+              >
+                <Edit3 size={16} />
+              </button>
+            )}
+
+            {onDuplicate && (
+              <button
+                type="button"
+                className="btn btn-glass btn-icon"
+                title={lang === "ru" ? "Дублировать сборку" : "Duplicate instance"}
+                onClick={() => onDuplicate(activeProfile)}
+              >
+                <Copy size={16} />
+              </button>
+            )}
+
+            {onExport && (
+              <button
+                type="button"
+                className="btn btn-glass btn-icon"
+                title={lang === "ru" ? "Экспорт в .zip" : "Export backup .zip"}
+                onClick={() => onExport(activeProfile)}
+              >
+                <Archive size={16} />
               </button>
             )}
 

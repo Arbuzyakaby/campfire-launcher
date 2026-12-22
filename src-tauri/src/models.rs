@@ -18,6 +18,9 @@ fn default_language() -> String {
 fn default_strict_hash_verification() -> bool {
     true
 }
+fn default_ember_intensity() -> String {
+    "normal".to_string()
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -67,6 +70,12 @@ pub struct LauncherSettings {
     pub language: String, // "auto" | "en" | "ru"
     #[serde(default = "default_strict_hash_verification")]
     pub strict_hash_verification: bool,
+    #[serde(default)]
+    pub reduced_motion: bool,
+    #[serde(default = "default_ember_intensity")]
+    pub ember_intensity: String, // "off" | "subtle" | "normal"
+    #[serde(default)]
+    pub auto_backup_on_launch: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -85,6 +94,20 @@ pub struct Profile {
     pub ram_mb: Option<u32>,
     #[serde(default)]
     pub java_path: Option<String>,
+    #[serde(default)]
+    pub favorite: bool,
+    #[serde(default)]
+    pub playtime_seconds: u64,
+    #[serde(default)]
+    pub custom_jvm_args: Option<String>,
+    #[serde(default)]
+    pub window_width: Option<u32>,
+    #[serde(default)]
+    pub window_height: Option<u32>,
+    #[serde(default)]
+    pub fullscreen: Option<bool>,
+    #[serde(default)]
+    pub notes: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -203,4 +226,88 @@ pub struct ModrinthSearchResponse {
 pub struct InstallModResult {
     pub installed: Vec<String>,
     pub skipped: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModUpdateInfo {
+    pub project_id: String,
+    pub file_name: String,
+    pub name: String,
+    pub current_version: String,
+    pub latest_version_id: String,
+    pub latest_version_number: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemInfo {
+    pub total_ram_mb: u64,
+    pub recommended_ram_mb: u32,
+    pub os_name: String,
+    pub arch: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorldInfo {
+    pub folder_name: String,
+    pub name: String,
+    pub size_bytes: u64,
+    pub last_modified: Option<String>,
+    pub icon_base64: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupInfo {
+    pub file_name: String,
+    pub world_name: String,
+    pub size_bytes: u64,
+    pub created_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScreenshotInfo {
+    pub file_name: String,
+    pub size_bytes: u64,
+    pub created_at: Option<String>,
+    pub data_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContentFileInfo {
+    pub file_name: String,
+    pub enabled: bool,
+    pub size_bytes: u64,
+    pub content_type: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportMrpackResult {
+    pub profile: Profile,
+    pub installed_count: usize,
+    pub failed_files: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfilePatch {
+    pub name: Option<String>,
+    pub icon_color: Option<String>,
+    pub ram_mb: Option<u32>,
+    pub clear_ram: Option<bool>,
+    pub java_path: Option<String>,
+    pub clear_java: Option<bool>,
+    pub favorite: Option<bool>,
+    pub custom_jvm_args: Option<String>,
+    pub clear_jvm_args: Option<bool>,
+    pub window_width: Option<u32>,
+    pub window_height: Option<u32>,
+    pub fullscreen: Option<bool>,
+    pub clear_resolution: Option<bool>,
+    pub notes: Option<String>,
 }

@@ -120,7 +120,9 @@ export function CreateProfileModal({
           setMcVersion(list[0].id);
         }
       })
-      .catch((e) => onError(String(e)))
+      .catch((e) => {
+        if (active) onError(String(e));
+      })
       .finally(() => {
         if (active) setLoadingVersions(false);
       });
@@ -131,7 +133,7 @@ export function CreateProfileModal({
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape" && !creating) onClose();
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -216,12 +218,16 @@ export function CreateProfileModal({
 
   useEffect(() => {
     if (
-      filteredVersions.length > 0 &&
-      mcVersion &&
-      !filteredVersions.some((v) => v.id === mcVersion)
+      filteredVersions.length === 0 ||
+      !mcVersion ||
+      filteredVersions.some((v) => v.id === mcVersion)
     ) {
-      setMcVersion(filteredVersions[0].id);
+      return;
     }
+    const timer = window.setTimeout(() => {
+      setMcVersion(filteredVersions[0].id);
+    }, 260);
+    return () => window.clearTimeout(timer);
   }, [filteredVersions, mcVersion]);
 
   const loaderDisplayName =
@@ -288,7 +294,13 @@ export function CreateProfileModal({
       : "neutral";
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div
+      className="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label={t("create.title")}
+      onClick={() => !creating && onClose()}
+    >
       <form
         className="modal-card modal-card-studio"
         onClick={(e) => e.stopPropagation()}

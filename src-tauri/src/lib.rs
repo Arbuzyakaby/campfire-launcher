@@ -1,4 +1,5 @@
 mod config;
+mod extras;
 mod java;
 mod minecraft;
 mod models;
@@ -17,8 +18,9 @@ use minecraft::{
     launch_profile, stop_running_game, RunningGame,
 };
 use models::{
-    InstallModResult, InstalledMod, JavaInfo, JavaRecommendation, LauncherSettings, LoaderType,
-    McVersionSummary, ModrinthSearchResponse, Profile,
+    BackupInfo, ContentFileInfo, InstallModResult, InstalledMod, JavaInfo, JavaRecommendation,
+    LauncherSettings, LoaderType, McVersionSummary, ModUpdateInfo, ModrinthSearchResponse, Profile,
+    ProfilePatch, ScreenshotInfo, SystemInfo, WorldInfo,
 };
 use reqwest::Client;
 use std::collections::HashMap;
@@ -154,8 +156,15 @@ async fn create_profile(
         icon_color,
         created_at: Local::now().to_rfc3339(),
         last_played: None,
-        ram_mb: ram_mb.map(|r| r.clamp(1024, 16384)),
+        ram_mb: ram_mb.map(|r| r.clamp(1024, 65536)),
         java_path: clean_java,
+        favorite: false,
+        playtime_seconds: 0,
+        custom_jvm_args: None,
+        window_width: None,
+        window_height: None,
+        fullscreen: None,
+        notes: None,
     };
 
     profiles.push(profile.clone());
@@ -169,6 +178,165 @@ async fn create_profile(
         .await
         .map_err(|e| e.to_string())??;
     Ok(profile)
+}
+
+#[tauri::command]
+async fn update_profile(
+    state: State<'_, AppState>,
+    profile_id: String,
+    patch: ProfilePatch,
+) -> Result<Profile, String> {
+    if let Some(jp) = patch.java_path.as_deref().filter(|s| !s.trim().is_empty()) {
+        security::validate_java_binary_path(jp)?;
+    }
+
+    let (updated, snapshot) = {
+        let mut profiles = state.profiles.write().await;
+        let p = profiles
+            .iter_mut()
+            .find(|p| p.id == profile_id)
+            .ok_or_else(|| "Profile not found".to_string())?;
+
+        if let Some(name) = patch.name {
+            let trimmed = name.trim();
+            if !trimmed.is_empty() {
+                p.name = trimmed.to_string();
+            }
+        }
+        if let Some(color) = patch.icon_color {
+            if !color.trim().is_empty() {
+                p.icon_color = color.trim().to_string();
+            }
+        }
+        if patch.clear_ram.unwrap_or(false) {
+            p.ram_mb = None;
+        } else if let Some(ram) = patch.ram_mb {
+            p.ram_mb = Some(ram.clamp(1024, 65536));
+        }
+        if patch.clear_java.unwrap_or(false) {
+            p.java_path = None;
+        } else if let Some(jp) = patch.java_path {
+            let clean = jp.trim().to_string();
+            p.java_path = if clean.is_empty() { None } else { Some(clean) };
+        }
+        if let Some(fav) = patch.favorite {
+            p.favorite = fav;
+        }
+        if patch.clear_jvm_args.unwrap_or(false) {
+            p.custom_jvm_args = None;
+        } else if let Some(args) = patch.custom_jvm_args {
+            let clean = args.trim().to_string();
+            p.custom_jvm_args = if clean.is_empty() { None } else { Some(clean) };
+        }
+        if patch.clear_resolution.unwrap_or(false) {
+            p.window_width = None;
+            p.window_height = None;
+            p.fullscreen = None;
+        } else {
+            if let Some(w) = patch.window_width {
+                p.window_width = Some(w.clamp(640, 3840));
+            }
+            if let Some(h) = patch.window_height {
+                p.window_height = Some(h.clamp(480, 2160));
+            }
+            if let Some(fs_flag) = patch.fullscreen {
+                p.fullscreen = Some(fs_flag);
+            }
+        }
+        if let Some(notes) = patch.notes {
+            let clean = notes.trim().to_string();
+            p.notes = if clean.is_empty() { None } else { Some(clean) };
+        }
+
+        let updated = p.clone();
+        (updated, profiles.clone())
+    };
+
+    tokio::task::spawn_blocking(move || save_profiles(&snapshot))
+        .await
+        .map_err(|e| e.to_string())??;
+    Ok(updated)
+}
+
+#[tauri::command]
+async fn duplicate_profile(
+    state: State<'_, AppState>,
+    profile_id: String,
+) -> Result<Profile, String> {
+    let data_dir = PathBuf::from(&state.settings.read().await.data_dir);
+    let (source_key, new_profile, snapshot) = {
+        let mut profiles = state.profiles.write().await;
+        let src = profiles
+            .iter()
+            .find(|p| p.id == profile_id)
+            .cloned()
+            .ok_or_else(|| "Profile not found".to_string())?;
+        let new_name = format!("{} (Copy)", src.name);
+        let new_folder = unique_instance_folder_name(&data_dir, &new_name, &profiles);
+        let src_key = profile_folder_key(&src).to_string();
+        let dup = Profile {
+            id: Uuid::new_v4().to_string(),
+            name: new_name,
+            folder_name: Some(new_folder),
+            mc_version: src.mc_version,
+            loader: src.loader,
+            loader_version: src.loader_version,
+            icon_color: src.icon_color,
+            created_at: Local::now().to_rfc3339(),
+            last_played: None,
+            ram_mb: src.ram_mb,
+            java_path: src.java_path,
+            favorite: false,
+            playtime_seconds: 0,
+            custom_jvm_args: src.custom_jvm_args,
+            window_width: src.window_width,
+            window_height: src.window_height,
+            fullscreen: src.fullscreen,
+            notes: src.notes,
+        };
+        profiles.push(dup.clone());
+        (src_key, dup, profiles.clone())
+    };
+
+    let dest_key = profile_folder_key(&new_profile).to_string();
+    tokio::task::spawn_blocking(move || -> Result<(), String> {
+        let src_inst = instance_dir(&data_dir, &source_key);
+        let dst_inst = instance_dir(&data_dir, &dest_key);
+        let _ = fs::create_dir_all(&dst_inst);
+        for sub in ["mods", "config", "resourcepacks", "shaderpacks"] {
+            let s = src_inst.join(sub);
+            if s.is_dir() {
+                copy_dir_recursive(&s, &dst_inst.join(sub));
+            }
+        }
+        for file in ["options.txt", ".campfire-mods.json"] {
+            let s = src_inst.join(file);
+            if s.is_file() {
+                let _ = fs::copy(&s, dst_inst.join(file));
+            }
+        }
+        save_profiles(&snapshot)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    Ok(new_profile)
+}
+
+fn copy_dir_recursive(src: &std::path::Path, dst: &std::path::Path) {
+    let _ = fs::create_dir_all(dst);
+    let Ok(entries) = fs::read_dir(src) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let p = entry.path();
+        let target = dst.join(entry.file_name());
+        if p.is_dir() {
+            copy_dir_recursive(&p, &target);
+        } else if p.is_file() {
+            let _ = fs::copy(&p, &target);
+        }
+    }
 }
 
 #[tauri::command]
@@ -323,6 +491,7 @@ async fn recommend_java_for_version(
     state: State<'_, AppState>,
     mc_version: String,
 ) -> Result<JavaRecommendation, String> {
+    security::validate_version_id(&mc_version)?;
     let javas = get_or_detect_javas(&state, false).await?;
     let preferred = state.settings.read().await.java_path.clone();
     Ok(select_best_java(
@@ -345,14 +514,14 @@ async fn launch_game(
             .iter()
             .find(|p| p.id == profile_id)
             .cloned()
-            .ok_or_else(|| "Профиль не найден".to_string())?
+            .ok_or_else(|| "Profile not found".to_string())?
     };
 
     // Atomically reserve launch slot before spawning to prevent double-launch races
     {
         let mut guard = state.running_game.lock().await;
         if guard.is_some() {
-            return Err("Игра уже запускается или запущена. Сначала закройте текущий экземпляр.".to_string());
+            return Err("Game is already launching or running.".to_string());
         }
         *guard = Some(RunningGame::Preparing {
             profile_id: profile.id.clone(),
@@ -385,7 +554,7 @@ async fn launch_game(
                     *guard = None;
                 }
             }
-            emit_log(&app_clone, "error", format!("Ошибка запуска: {err}"));
+            emit_log(&app_clone, "error", format!("Launch error: {err}"));
             emit_status(&app_clone, None, "idle", Some(err));
         }
     });
@@ -407,9 +576,11 @@ async fn search_modrinth(
     sort: String,
     offset: u64,
     limit: u64,
+    project_type: Option<String>,
 ) -> Result<ModrinthSearchResponse, String> {
-    let loader_str = loader.as_deref().unwrap_or("fabric");
-    let cache_key = format!("{query}|{mc_version}|{loader_str}|{sort}|{offset}|{limit}");
+    let loader_str = loader.as_deref().unwrap_or("");
+    let ptype_str = project_type.as_deref().unwrap_or("mod");
+    let cache_key = format!("{ptype_str}|{query}|{mc_version}|{loader_str}|{sort}|{offset}|{limit}");
     {
         let cache = state.modrinth_search_cache.read().await;
         if let Some((ts, resp)) = cache.get(&cache_key) {
@@ -426,12 +597,22 @@ async fn search_modrinth(
         &sort,
         offset,
         limit,
+        ptype_str,
     )
     .await?;
     {
         let mut cache = state.modrinth_search_cache.write().await;
         if cache.len() > 80 {
-            cache.clear();
+            cache.retain(|_, (ts, _)| ts.elapsed() < MODRINTH_CACHE_TTL);
+            if cache.len() > 100 {
+                if let Some(oldest_key) = cache
+                    .iter()
+                    .min_by_key(|(_, (ts, _))| *ts)
+                    .map(|(k, _)| k.clone())
+                {
+                    cache.remove(&oldest_key);
+                }
+            }
         }
         cache.insert(cache_key, (Instant::now(), resp.clone()));
     }
@@ -443,6 +624,7 @@ async fn install_modrinth_mod(
     state: State<'_, AppState>,
     profile_id: String,
     project_id: String,
+    force_update: Option<bool>,
 ) -> Result<InstallModResult, String> {
     let profile = {
         let profiles = state.profiles.read().await;
@@ -450,16 +632,19 @@ async fn install_modrinth_mod(
             .iter()
             .find(|p| p.id == profile_id)
             .cloned()
-            .ok_or_else(|| "Профиль не найден".to_string())?
+            .ok_or_else(|| "Profile not found".to_string())?
     };
 
     if profile.loader != LoaderType::Fabric && profile.loader != LoaderType::Neoforge {
         return Err(
-            "Установка модов поддерживается только для профилей Fabric и NeoForge".to_string(),
+            "Mod installation is supported for Fabric and NeoForge profiles".to_string(),
         );
     }
 
-    let data_dir = PathBuf::from(&state.settings.read().await.data_dir);
+    let (data_dir, strict_hash) = {
+        let s = state.settings.read().await;
+        (PathBuf::from(&s.data_dir), s.strict_hash_verification)
+    };
     let folder_key = profile_folder_key(&profile).to_string();
     modrinth::install_mod_with_deps(
         &state.http,
@@ -468,6 +653,68 @@ async fn install_modrinth_mod(
         &profile.mc_version,
         profile.loader.as_str(),
         &project_id,
+        strict_hash,
+        force_update.unwrap_or(false),
+    )
+    .await
+}
+
+#[tauri::command]
+async fn check_mod_updates(
+    state: State<'_, AppState>,
+    profile_id: String,
+) -> Result<Vec<ModUpdateInfo>, String> {
+    let profile = {
+        let profiles = state.profiles.read().await;
+        profiles
+            .iter()
+            .find(|p| p.id == profile_id)
+            .cloned()
+            .ok_or_else(|| "Profile not found".to_string())?
+    };
+    if profile.loader != LoaderType::Fabric && profile.loader != LoaderType::Neoforge {
+        return Ok(Vec::new());
+    }
+    let data_dir = PathBuf::from(&state.settings.read().await.data_dir);
+    let folder_key = profile_folder_key(&profile).to_string();
+    modrinth::check_mod_updates(
+        &state.http,
+        &data_dir,
+        &folder_key,
+        &profile.mc_version,
+        profile.loader.as_str(),
+    )
+    .await
+}
+
+#[tauri::command]
+async fn install_modrinth_content(
+    state: State<'_, AppState>,
+    profile_id: String,
+    project_id: String,
+    content_type: String,
+) -> Result<String, String> {
+    let profile = {
+        let profiles = state.profiles.read().await;
+        profiles
+            .iter()
+            .find(|p| p.id == profile_id)
+            .cloned()
+            .ok_or_else(|| "Profile not found".to_string())?
+    };
+    let (data_dir, strict_hash) = {
+        let s = state.settings.read().await;
+        (PathBuf::from(&s.data_dir), s.strict_hash_verification)
+    };
+    let folder_key = profile_folder_key(&profile).to_string();
+    modrinth::install_content_pack(
+        &state.http,
+        &data_dir,
+        &folder_key,
+        &profile.mc_version,
+        &project_id,
+        &content_type,
+        strict_hash,
     )
     .await
 }
@@ -511,6 +758,174 @@ async fn delete_installed_mod(
 }
 
 #[tauri::command]
+async fn list_content_files(
+    state: State<'_, AppState>,
+    profile_id: String,
+    content_type: String,
+) -> Result<Vec<ContentFileInfo>, String> {
+    let data_dir = PathBuf::from(&state.settings.read().await.data_dir);
+    let folder_key = resolve_folder_key(&state, &profile_id).await?;
+    tokio::task::spawn_blocking(move || extras::list_content_files(&data_dir, &folder_key, &content_type))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn toggle_content_file(
+    state: State<'_, AppState>,
+    profile_id: String,
+    content_type: String,
+    file_name: String,
+) -> Result<bool, String> {
+    let data_dir = PathBuf::from(&state.settings.read().await.data_dir);
+    let folder_key = resolve_folder_key(&state, &profile_id).await?;
+    tokio::task::spawn_blocking(move || extras::toggle_content_file(&data_dir, &folder_key, &content_type, &file_name))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn delete_content_file(
+    state: State<'_, AppState>,
+    profile_id: String,
+    content_type: String,
+    file_name: String,
+) -> Result<(), String> {
+    let data_dir = PathBuf::from(&state.settings.read().await.data_dir);
+    let folder_key = resolve_folder_key(&state, &profile_id).await?;
+    tokio::task::spawn_blocking(move || extras::delete_content_file(&data_dir, &folder_key, &content_type, &file_name))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn get_system_info() -> Result<SystemInfo, String> {
+    tokio::task::spawn_blocking(extras::get_system_info)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn list_worlds(
+    state: State<'_, AppState>,
+    profile_id: String,
+) -> Result<Vec<WorldInfo>, String> {
+    let data_dir = PathBuf::from(&state.settings.read().await.data_dir);
+    let folder_key = resolve_folder_key(&state, &profile_id).await?;
+    tokio::task::spawn_blocking(move || extras::list_worlds(&data_dir, &folder_key))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn backup_world(
+    state: State<'_, AppState>,
+    profile_id: String,
+    world_folder: String,
+) -> Result<BackupInfo, String> {
+    let data_dir = PathBuf::from(&state.settings.read().await.data_dir);
+    let folder_key = resolve_folder_key(&state, &profile_id).await?;
+    tokio::task::spawn_blocking(move || extras::backup_world(&data_dir, &folder_key, &world_folder))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn list_backups(
+    state: State<'_, AppState>,
+    profile_id: String,
+) -> Result<Vec<BackupInfo>, String> {
+    let data_dir = PathBuf::from(&state.settings.read().await.data_dir);
+    let folder_key = resolve_folder_key(&state, &profile_id).await?;
+    tokio::task::spawn_blocking(move || extras::list_backups(&data_dir, &folder_key))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn restore_backup(
+    state: State<'_, AppState>,
+    profile_id: String,
+    file_name: String,
+) -> Result<(), String> {
+    let data_dir = PathBuf::from(&state.settings.read().await.data_dir);
+    let folder_key = resolve_folder_key(&state, &profile_id).await?;
+    tokio::task::spawn_blocking(move || extras::restore_backup(&data_dir, &folder_key, &file_name))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn delete_backup(
+    state: State<'_, AppState>,
+    profile_id: String,
+    file_name: String,
+) -> Result<(), String> {
+    let data_dir = PathBuf::from(&state.settings.read().await.data_dir);
+    let folder_key = resolve_folder_key(&state, &profile_id).await?;
+    tokio::task::spawn_blocking(move || extras::delete_backup(&data_dir, &folder_key, &file_name))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn list_screenshots(
+    state: State<'_, AppState>,
+    profile_id: String,
+) -> Result<Vec<ScreenshotInfo>, String> {
+    let data_dir = PathBuf::from(&state.settings.read().await.data_dir);
+    let folder_key = resolve_folder_key(&state, &profile_id).await?;
+    tokio::task::spawn_blocking(move || extras::list_screenshots(&data_dir, &folder_key))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn delete_screenshot(
+    state: State<'_, AppState>,
+    profile_id: String,
+    file_name: String,
+) -> Result<(), String> {
+    let data_dir = PathBuf::from(&state.settings.read().await.data_dir);
+    let folder_key = resolve_folder_key(&state, &profile_id).await?;
+    tokio::task::spawn_blocking(move || extras::delete_screenshot(&data_dir, &folder_key, &file_name))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn save_logs_file(
+    state: State<'_, AppState>,
+    content: String,
+) -> Result<String, String> {
+    let data_dir = PathBuf::from(&state.settings.read().await.data_dir);
+    tokio::task::spawn_blocking(move || extras::save_logs_to_file(&data_dir, &content))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn export_profile(
+    state: State<'_, AppState>,
+    profile_id: String,
+) -> Result<String, String> {
+    let profile = {
+        let profiles = state.profiles.read().await;
+        profiles
+            .iter()
+            .find(|p| p.id == profile_id)
+            .cloned()
+            .ok_or_else(|| "Profile not found".to_string())?
+    };
+    let data_dir = PathBuf::from(&state.settings.read().await.data_dir);
+    let folder_key = profile_folder_key(&profile).to_string();
+    let name = profile.name.clone();
+    tokio::task::spawn_blocking(move || extras::export_instance_backup(&data_dir, &folder_key, &name))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn open_folder(
     state: State<'_, AppState>,
     target: String,
@@ -524,7 +939,15 @@ async fn open_folder(
     tokio::task::spawn_blocking(move || -> Result<(), String> {
         let path = match (target.as_str(), folder_key) {
             ("mods", Some(fk)) => mods_dir(&data_dir, &fk),
+            ("resourcepacks", Some(fk)) => instance_dir(&data_dir, &fk).join("resourcepacks"),
+            ("shaderpacks", Some(fk)) => instance_dir(&data_dir, &fk).join("shaderpacks"),
+            ("datapacks", Some(fk)) => instance_dir(&data_dir, &fk).join("datapacks"),
+            ("backups", Some(fk)) => instance_dir(&data_dir, &fk).join("backups"),
+            ("screenshots", Some(fk)) => instance_dir(&data_dir, &fk).join("screenshots"),
+            ("saves", Some(fk)) => instance_dir(&data_dir, &fk).join("saves"),
             ("instance", Some(fk)) => instance_dir(&data_dir, &fk),
+            ("logs", _) => data_dir.join("logs"),
+            ("exports", _) => data_dir.join("exports"),
             _ => data_dir,
         };
         fs::create_dir_all(&path).map_err(|e| e.to_string())?;
@@ -534,7 +957,7 @@ async fn open_folder(
             std::process::Command::new("explorer")
                 .arg(&path)
                 .spawn()
-                .map_err(|e| format!("Не удалось открыть проводник: {e}"))?;
+                .map_err(|e| format!("Failed to open Explorer: {e}"))?;
         }
         #[cfg(target_os = "macos")]
         {
@@ -606,12 +1029,26 @@ async fn audit_profile_mods(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let redirect_policy = reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 5 {
+            return attempt.error("Too many redirects");
+        }
+        if !security::is_allowed_redirect_url(attempt.url()) {
+            return attempt.error(format!(
+                "Security block: redirect to untrusted URL blocked: {}",
+                attempt.url()
+            ));
+        }
+        attempt.follow()
+    });
+
     let http = Client::builder()
         .user_agent(concat!(
             "CampfireLauncher/",
             env!("CARGO_PKG_VERSION"),
             " (https://github.com/Arbuzyakaby/campfire-launcher)"
         ))
+        .redirect(redirect_policy)
         .connect_timeout(Duration::from_secs(6))
         .read_timeout(Duration::from_secs(30))
         .pool_max_idle_per_host(64)
@@ -651,7 +1088,7 @@ pub fn run() {
                 let mc_cache = st.mc_versions_cache.clone();
                 let http = st.http.clone();
 
-                // Background Java discovery
+                // Background Java discovery (never overwrite a user-chosen path)
                 tauri::async_runtime::spawn(async move {
                     if let Ok(found) = tokio::task::spawn_blocking(detect_java_installations).await {
                         if let Some(first) = found.first() {
@@ -687,6 +1124,8 @@ pub fn run() {
             update_settings,
             get_profiles,
             create_profile,
+            update_profile,
+            duplicate_profile,
             delete_profile,
             get_mc_versions,
             get_fabric_loaders,
@@ -698,9 +1137,24 @@ pub fn run() {
             stop_game,
             search_modrinth,
             install_modrinth_mod,
+            check_mod_updates,
+            install_modrinth_content,
             get_installed_mods,
             toggle_installed_mod,
             delete_installed_mod,
+            list_content_files,
+            toggle_content_file,
+            delete_content_file,
+            get_system_info,
+            list_worlds,
+            backup_world,
+            list_backups,
+            restore_backup,
+            delete_backup,
+            list_screenshots,
+            delete_screenshot,
+            save_logs_file,
+            export_profile,
             open_folder,
             get_app_version,
             check_for_updates,

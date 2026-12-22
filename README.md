@@ -300,6 +300,20 @@ npm run tauri build
 ## 📋 Changelog
 
 <details open>
+<summary><strong>🔥 v2.0.0 — Global Update: Bugfixes, Onboarding v2, Worlds & Mods 2.0</strong></summary>
+
+- **Bugfixes & Security Hardening:** standard Minecraft Offline UUID (`MD5("OfflinePlayer:" + name)`), safe atomic config replacement with corrupt-file backups, streaming SHA-256 verification in the updater, stale JAR cleanup on mod updates, redirect URL allowlist enforcement, cross-platform Java detection (Windows / Linux / macOS `Contents/Home`), `natives` cleanup, GC flag conflict avoidance, fixed console auto-scroll past 1,500 lines, and fixed cross-profile mod install race conditions.
+- **Interactive Onboarding v2:** fully localized (EN/RU) 5-step setup wizard with live language switcher, nickname validation + random cozy names, system RAM detection, full Java list with compatibility badges & Temurin download link, first-instance picker (Fabric / NeoForge / Vanilla), and optional Performance Starter Pack.
+- **New Features:**
+  - **Profiles 2.0:** instance editor (name, color, RAM, Java, JVM args, resolution, notes), duplicate, favorites (★), playtime tracking, and `.zip` backup export.
+  - **Mods & Content 2.0:** Modrinth browser switcher (*Mods / Resource Packs / Shaders / Data Packs*), batch mod update checker + *Update All*, curated presets (*Performance / Cozy Visuals / QoL*), and 2-click delete confirmation.
+  - **Worlds, Backups & Screenshots:** new **Worlds** tab with saves list, 1-click `.zip` backup/restore, and screenshot gallery.
+  - **Smart Console:** search, auto-scroll toggle, save logs to file, and automatic crash hint detection (`OutOfMemoryError`, wrong Java, missing dependency, duplicates, Mixin).
+  - **UX Polish:** safe Markdown release notes rendering, keyboard shortcuts (`Ctrl/Cmd+1..5`, `Ctrl/Cmd+N`), and `reducedMotion` support.
+
+</details>
+
+<details>
 <summary><strong>🛡️ v1.4.0 — Security Update & English Localization</strong></summary>
 
 - **Security Shield (100/100):** SHA-1 verification for all Mojang downloads, SHA-512 verification & on-demand integrity audit for Modrinth mods, SHA-256 verification (`SHA256SUMS.txt`) + injection-proof PowerShell `-EncodedCommand` for auto-updates, strict WebView CSP, HTTPS + 17-host allowlist, JVM flag sanitizer, Java binary path validation, and Zip Slip / Zip Bomb protection.

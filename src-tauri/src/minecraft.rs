@@ -430,10 +430,10 @@ async fn download_file(client: &Client, task: &DownloadTask) -> Result<(), Strin
     for attempt in 0..max_attempts {
         let req_url = if is_neoforge {
             match attempt {
-                0 => task.url.replacen(NEOFORGE_MAVEN_BASE, CREEPERHOST_MAVEN_BASE, 1),
-                1 => task.url.replacen(NEOFORGE_MAVEN_BASE, BMCLAPI_MAVEN_BASE, 1),
-                2 => task.url.replacen(NEOFORGE_MAVEN_BASE, MAVEN_CENTRAL_BASE, 1),
-                _ => task.url.clone(),
+                0 => task.url.clone(),
+                1 => task.url.replacen(NEOFORGE_MAVEN_BASE, CREEPERHOST_MAVEN_BASE, 1),
+                2 => task.url.replacen(NEOFORGE_MAVEN_BASE, BMCLAPI_MAVEN_BASE, 1),
+                _ => task.url.replacen(NEOFORGE_MAVEN_BASE, MAVEN_CENTRAL_BASE, 1),
             }
         } else {
             task.url.clone()
@@ -1734,6 +1734,11 @@ pub async fn launch_profile(
                 return Ok(());
             }
 
+            if nd.exists() {
+                let _ = fs::remove_dir_all(&nd);
+            }
+            fs::create_dir_all(&nd).map_err(|e| format!("Failed to recreate natives dir: {e}"))?;
+
             for nj in &nj_list {
                 if nj.exists() {
                     extract_native_jar(nj, &nd)?;
@@ -1861,11 +1866,7 @@ pub async fn launch_profile(
 
     let username = sanitize_username(&settings.username);
 
-    let offline_uuid = Uuid::new_v3(
-        &Uuid::NAMESPACE_OID,
-        format!("OfflinePlayer:{username}").as_bytes(),
-    )
-    .to_string();
+    let offline_uuid = crate::security::minecraft_offline_uuid(&username);
 
     let version_name = loader_json
         .as_ref()
@@ -1900,20 +1901,36 @@ pub async fn launch_profile(
 
     let ram_mb = profile.ram_mb.unwrap_or(settings.ram_mb).max(1024);
 
-    let mut jvm_args: Vec<String> = vec![
-        format!("-Xmx{ram_mb}M"),
-        "-Xms512M".to_string(),
-        "-XX:+UnlockExperimentalVMOptions".to_string(),
-        "-XX:+UseG1GC".to_string(),
-    ];
+    let raw_custom_jvm = profile
+        .custom_jvm_args
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(&settings.custom_jvm_args);
 
-    let (safe_custom_args, blocked_args) = sanitize_jvm_args(&settings.custom_jvm_args);
+    let (safe_custom_args, blocked_args) = sanitize_jvm_args(raw_custom_jvm);
+    let user_has_gc = safe_custom_args.iter().any(|a| {
+        let l = a.to_ascii_lowercase();
+        l.starts_with("-xx:+use") && l.ends_with("gc")
+    });
+    let user_has_xms = safe_custom_args
+        .iter()
+        .any(|a| a.to_ascii_lowercase().starts_with("-xms"));
+
+    let mut jvm_args: Vec<String> = vec![format!("-Xmx{ram_mb}M")];
+    if !user_has_xms {
+        jvm_args.push("-Xms512M".to_string());
+    }
+    if !user_has_gc {
+        jvm_args.push("-XX:+UnlockExperimentalVMOptions".to_string());
+        jvm_args.push("-XX:+UseG1GC".to_string());
+    }
+
     if !blocked_args.is_empty() {
         emit_log(
             &app,
             "warn",
             format!(
-                "Security Shield: заблокированы небезопасные JVM-флаги: {}",
+                "Security Shield: blocked unsafe JVM flags: {}",
                 blocked_args.join(", ")
             ),
         );
@@ -1950,7 +1967,7 @@ pub async fn launch_profile(
         .as_ref()
         .and_then(|f| f.get("mainClass").and_then(|v| v.as_str()))
         .or_else(|| vanilla_json.get("mainClass").and_then(|v| v.as_str()))
-        .ok_or_else(|| "Не найден mainClass для запуска".to_string())?
+        .ok_or_else(|| "Main class not found for launch".to_string())?
         .to_string();
 
     let mut game_args: Vec<String> = Vec::new();
@@ -1973,22 +1990,25 @@ pub async fn launch_profile(
         collect_args(lj.pointer("/arguments/game"), &vars, &mut game_args);
     }
 
-    if settings.fullscreen {
+    let eff_fullscreen = profile.fullscreen.unwrap_or(settings.fullscreen);
+    let eff_width = profile.window_width.unwrap_or(settings.window_width);
+    let eff_height = profile.window_height.unwrap_or(settings.window_height);
+    if eff_fullscreen {
         game_args.push("--fullscreen".to_string());
-    } else if settings.window_width >= 640 && settings.window_height >= 480 {
+    } else if eff_width >= 640 && eff_height >= 480 {
         game_args.push("--width".to_string());
-        game_args.push(settings.window_width.to_string());
+        game_args.push(eff_width.to_string());
         game_args.push("--height".to_string());
-        game_args.push(settings.window_height.to_string());
+        game_args.push(eff_height.to_string());
     }
 
     // 7. Validate Java binary & spawn process
     validate_java_binary_path(&java_bin)?;
-    emit_progress(&app, &profile_id, "Запуск Minecraft...", 1, 1);
+    emit_progress(&app, &profile_id, "Launching Minecraft...", 1, 1);
     emit_log(
         &app,
         "info",
-        format!("Запуск Java: {java_bin} (RAM: {ram_mb} MB, Main: {main_class})"),
+        format!("Launching Java: {java_bin} (RAM: {ram_mb} MB, Main: {main_class})"),
     );
 
     let mut cmd = Command::new(&java_bin);
@@ -2004,7 +2024,9 @@ pub async fn launch_profile(
 
     let mut child = cmd
         .spawn()
-        .map_err(|e| format!("Не удалось запустить Java ({java_bin}): {e}"))?;
+        .map_err(|e| format!("Failed to start Java ({java_bin}): {e}"))?;
+
+    let session_start = std::time::Instant::now();
 
     // Update last_played timestamp in cache and persist off the async lock
     let profiles_snapshot = {
@@ -2020,7 +2042,7 @@ pub async fn launch_profile(
         let app_save = app.clone();
         tokio::spawn(async move {
             if let Ok(Err(e)) = tokio::task::spawn_blocking(move || save_profiles(&snapshot)).await {
-                emit_log(&app_save, "warn", format!("Не удалось сохранить время запуска: {e}"));
+                emit_log(&app_save, "warn", format!("Failed to save launch timestamp: {e}"));
             }
         });
     }
@@ -2038,7 +2060,7 @@ pub async fn launch_profile(
         &app,
         Some(profile_id.clone()),
         "running",
-        Some(format!("{} запущен", profile.name)),
+        Some(format!("{} running", profile.name)),
     );
 
     if settings.close_on_launch {
@@ -2079,22 +2101,39 @@ pub async fn launch_profile(
 
     let app_wait = app.clone();
     let running_clone = running_game.clone();
+    let profiles_for_exit = profiles_state.clone();
+    let pid_for_playtime = profile_id.clone();
     tokio::spawn(async move {
         let exit = child.wait().await;
+        let elapsed_secs = session_start.elapsed().as_secs();
         {
             let mut guard = running_clone.lock().await;
             *guard = None;
+        }
+        if elapsed_secs > 0 {
+            let snap = {
+                let mut profs = profiles_for_exit.write().await;
+                if let Some(p) = profs.iter_mut().find(|p| p.id == pid_for_playtime) {
+                    p.playtime_seconds = p.playtime_seconds.saturating_add(elapsed_secs);
+                    Some(profs.clone())
+                } else {
+                    None
+                }
+            };
+            if let Some(s) = snap {
+                let _ = tokio::task::spawn_blocking(move || save_profiles(&s)).await;
+            }
         }
         match exit {
             Ok(status) => {
                 emit_log(
                     &app_wait,
                     if status.success() { "info" } else { "warn" },
-                    format!("Процесс Minecraft завершён (код: {:?})", status.code()),
+                    format!("Minecraft process exited (code: {:?})", status.code()),
                 );
             }
             Err(e) => {
-                emit_log(&app_wait, "error", format!("Ошибка ожидания процесса: {e}"));
+                emit_log(&app_wait, "error", format!("Process wait error: {e}"));
             }
         }
         emit_status(&app_wait, None, "idle", None);
@@ -2111,7 +2150,7 @@ pub async fn stop_running_game(
         let guard = running_game.lock().await;
         match guard.as_ref() {
             Some(g) if g.is_preparing() => {
-                return Err("Игра ещё подготавливается к запуску".to_string());
+                return Err("Game is still preparing to launch".to_string());
             }
             Some(g) => g.pid(),
             None => None,
@@ -2119,7 +2158,7 @@ pub async fn stop_running_game(
     };
 
     let Some(pid) = pid_opt else {
-        return Err("Нет запущенного экземпляра игры".to_string());
+        return Err("No running game instance".to_string());
     };
 
     #[cfg(target_os = "windows")]
@@ -2131,12 +2170,21 @@ pub async fn stop_running_game(
     }
     #[cfg(not(target_os = "windows"))]
     {
+        // Send graceful SIGTERM first, then escalate to SIGKILL if still alive after 1.5s
         let _ = Command::new("kill")
-            .args(["-9", &pid.to_string()])
+            .args(["-15", &pid.to_string()])
             .output()
             .await;
+        tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+        let still_running = running_game.lock().await.is_some();
+        if still_running {
+            let _ = Command::new("kill")
+                .args(["-9", &pid.to_string()])
+                .output()
+                .await;
+        }
     }
 
-    emit_log(app, "warn", format!("Процесс игры (PID {pid}) принудительно остановлен пользователем."));
+    emit_log(app, "warn", format!("Game process (PID {pid}) stopped by user."));
     Ok(())
 }

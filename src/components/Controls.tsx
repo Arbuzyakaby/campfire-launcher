@@ -254,7 +254,7 @@ export function RotaryKnob({
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
         onKeyDown={handleKeyDown}
-        title="Потяни вверх/вниз или прокрути колёсиком"
+        title={label}
       >
         <div className="cf-knob-arc" />
         <div className="cf-knob-cap">
@@ -267,7 +267,7 @@ export function RotaryKnob({
           </div>
         </div>
       </div>
-      <span className="cf-knob-hint">Тяни или крути колесо</span>
+      <span className="cf-knob-hint">⇅ / wheel</span>
     </div>
   );
 }
@@ -291,7 +291,7 @@ export function ProgressRing({ value, size = 34 }: ProgressRingProps) {
         className="cf-progress-ring"
         value={clamped}
         max={100}
-        aria-label="Прогресс загрузки"
+        aria-label="Progress"
         aria-valuetext={`${clamped}%`}
         style={
           {

@@ -1,13 +1,19 @@
+#[cfg(target_os = "windows")]
 use crate::security::{
-    encode_powershell_command, sha256_hex, validate_update_url, verify_sha256, MAX_ZIP_ENTRIES,
-    MAX_ZIP_TOTAL_BYTES,
+    encode_powershell_command, validate_update_url, MAX_ZIP_ENTRIES, MAX_ZIP_TOTAL_BYTES,
 };
+#[cfg(not(target_os = "windows"))]
+use crate::security::validate_update_url;
 use futures::StreamExt;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
+#[cfg(target_os = "windows")]
 use std::fs;
+#[cfg(target_os = "windows")]
 use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(target_os = "windows")]
+use std::path::PathBuf;
 use tauri::{AppHandle, Emitter};
 
 const GITHUB_OWNER: &str = "Arbuzyakaby";
@@ -58,18 +64,32 @@ struct GitHubAsset {
     size: u64,
 }
 
-fn parse_semver(v: &str) -> (u64, u64, u64) {
+fn parse_semver(v: &str) -> (u64, u64, u64, Option<String>) {
     let clean = v.trim().trim_start_matches(['v', 'V']);
-    let main_part = clean.split('-').next().unwrap_or(clean);
+    let (main_part, pre) = match clean.split_once('-') {
+        Some((m, p)) => (m, Some(p.to_ascii_lowercase())),
+        None => (clean, None),
+    };
     let mut parts = main_part.split('.');
     let major = parts.next().and_then(|s| s.parse().ok()).unwrap_or(0);
     let minor = parts.next().and_then(|s| s.parse().ok()).unwrap_or(0);
     let patch = parts.next().and_then(|s| s.parse().ok()).unwrap_or(0);
-    (major, minor, patch)
+    (major, minor, patch, pre)
 }
 
 fn is_newer_version(current: &str, latest: &str) -> bool {
-    parse_semver(latest) > parse_semver(current)
+    let (cmaj, cmin, cpat, cpre) = parse_semver(current);
+    let (lmaj, lmin, lpat, lpre) = parse_semver(latest);
+    match (lmaj, lmin, lpat).cmp(&(cmaj, cmin, cpat)) {
+        std::cmp::Ordering::Greater => true,
+        std::cmp::Ordering::Less => false,
+        std::cmp::Ordering::Equal => match (cpre, lpre) {
+            (Some(_), None) => true,  // stable beats prerelease
+            (None, Some(_)) => false, // prerelease never beats stable
+            (Some(c), Some(l)) => l > c,
+            (None, None) => false,
+        },
+    }
 }
 
 pub fn detect_install_mode() -> &'static str {
@@ -145,11 +165,11 @@ pub async fn check_for_updates(http: &Client) -> Result<UpdateInfo, String> {
         .header("Accept", "application/vnd.github+json")
         .send()
         .await
-        .map_err(|e| format!("Не удалось подключиться к GitHub: {e}"))?;
+        .map_err(|e| format!("Failed to connect to GitHub: {e}"))?;
 
     if !resp.status().is_success() {
         return Err(format!(
-            "GitHub вернул ошибку {} при проверке обновлений",
+            "GitHub returned HTTP {} while checking for updates",
             resp.status()
         ));
     }
@@ -157,7 +177,7 @@ pub async fn check_for_updates(http: &Client) -> Result<UpdateInfo, String> {
     let release: GitHubRelease = resp
         .json()
         .await
-        .map_err(|e| format!("Не удалось разобрать ответ GitHub: {e}"))?;
+        .map_err(|e| format!("Failed to parse GitHub release response: {e}"))?;
 
     let latest_version = release
         .tag_name
@@ -213,7 +233,7 @@ async fn fetch_expected_sha256(
     http: &Client,
     checksums_url: &str,
     asset_name: &str,
-) -> Result<Option<String>, String> {
+) -> Result<String, String> {
     validate_update_url(checksums_url, GITHUB_OWNER, GITHUB_REPO)?;
     let resp = http
         .get(checksums_url)
@@ -221,9 +241,12 @@ async fn fetch_expected_sha256(
         .await
         .map_err(|e| format!("Failed to fetch SHA256SUMS.txt: {e}"))?;
     if !resp.status().is_success() {
-        return Ok(None);
+        return Err(format!(
+            "Security block: SHA256SUMS.txt returned HTTP {}",
+            resp.status()
+        ));
     }
-    let body = resp.text().await.unwrap_or_default();
+    let body = resp.text().await.map_err(|e| e.to_string())?;
     let target_lower = asset_name.to_ascii_lowercase();
     for line in body.lines() {
         let trimmed = line.trim();
@@ -235,10 +258,12 @@ async fn fetch_expected_sha256(
             && hash.len() == 64
             && hash.chars().all(|c| c.is_ascii_hexdigit())
         {
-            return Ok(Some(hash.to_string()));
+            return Ok(hash.to_string());
         }
     }
-    Ok(None)
+    Err(format!(
+        "Security block: SHA-256 entry for '{asset_name}' not found in SHA256SUMS.txt"
+    ))
 }
 
 pub async fn download_and_install_update(
@@ -248,100 +273,102 @@ pub async fn download_and_install_update(
     asset_name: String,
     checksums_url: Option<String>,
 ) -> Result<(), String> {
-    // Enforce HTTPS + official GitHub release host allowlist
-    validate_update_url(&download_url, GITHUB_OWNER, GITHUB_REPO)?;
-    let safe_name = sanitize_asset_filename(&asset_name)?;
-
-    emit_update_progress(&app, "Connecting to update server...", 0, 0);
-
-    let resp = http
-        .get(&download_url)
-        .send()
-        .await
-        .map_err(|e| format!("Update download failed: {e}"))?;
-
-    if !resp.status().is_success() {
-        return Err(format!(
-            "Update server returned HTTP {}",
-            resp.status()
-        ));
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (&app, &http, &download_url, &asset_name, &checksums_url);
+        return Err("Automatic installation is currently supported on Windows only. Please download the update from GitHub Releases.".to_string());
     }
-
-    let total_bytes = resp.content_length().unwrap_or(0);
-    if total_bytes > MAX_ZIP_TOTAL_BYTES {
-        return Err("Update archive exceeds maximum allowed safety size (256 MiB)".to_string());
-    }
-    let update_dir = std::env::temp_dir().join("CampfireLauncherUpdate");
-    let _ = fs::remove_dir_all(&update_dir);
-    fs::create_dir_all(&update_dir)
-        .map_err(|e| format!("Failed to create temp update directory: {e}"))?;
-
-    let target_file = update_dir.join(&safe_name);
-
-    let mut file = fs::File::create(&target_file)
-        .map_err(|e| format!("Failed to create update file: {e}"))?;
-
-    let mut stream = resp.bytes_stream();
-    let mut downloaded: u64 = 0;
-    let mut last_emitted: u64 = 0;
-    let mut all_bytes: Vec<u8> = Vec::with_capacity(total_bytes.min(64 * 1024 * 1024) as usize);
-
-    emit_update_progress(&app, "Downloading update...", 0, total_bytes);
-
-    while let Some(chunk) = stream.next().await {
-        let bytes = chunk.map_err(|e| format!("Download interrupted: {e}"))?;
-        downloaded += bytes.len() as u64;
-        if downloaded > MAX_ZIP_TOTAL_BYTES {
-            drop(file);
-            let _ = fs::remove_file(&target_file);
-            return Err("Update file exceeded safety size limit".to_string());
-        }
-        file.write_all(&bytes)
-            .map_err(|e| format!("Disk write error: {e}"))?;
-        all_bytes.extend_from_slice(&bytes);
-
-        if downloaded - last_emitted >= 65_536 || (total_bytes > 0 && downloaded >= total_bytes) {
-            last_emitted = downloaded;
-            emit_update_progress(&app, "Downloading update...", downloaded, total_bytes);
-        }
-    }
-    file.flush().map_err(|e| e.to_string())?;
-    drop(file);
-
-    // Verify SHA-256 checksum if release published SHA256SUMS.txt
-    let final_total = downloaded.max(total_bytes);
-    emit_update_progress(&app, "Verifying SHA-256 signature...", final_total, final_total);
-    if let Some(cs_url) = checksums_url.as_deref().filter(|s| !s.trim().is_empty()) {
-        if let Some(expected) = fetch_expected_sha256(&http, cs_url, &safe_name).await? {
-            if let Err(err) = verify_sha256(&all_bytes, &expected) {
-                let _ = fs::remove_file(&target_file);
-                return Err(format!("Security block: {err}"));
-            }
-        }
-    } else {
-        // Still compute SHA-256 to ensure buffer integrity
-        let _ = sha256_hex(&all_bytes);
-    }
-
-    emit_update_progress(&app, "Preparing secure install...", final_total, final_total);
 
     #[cfg(target_os = "windows")]
     {
+        use sha2::{Digest, Sha256};
+
+        // Enforce HTTPS + official GitHub release host allowlist
+        validate_update_url(&download_url, GITHUB_OWNER, GITHUB_REPO)?;
+        let safe_name = sanitize_asset_filename(&asset_name)?;
+
+        emit_update_progress(&app, "Connecting to update server...", 0, 0);
+
+        let resp = http
+            .get(&download_url)
+            .send()
+            .await
+            .map_err(|e| format!("Update download failed: {e}"))?;
+
+        if !resp.status().is_success() {
+            return Err(format!("Update server returned HTTP {}", resp.status()));
+        }
+
+        let total_bytes = resp.content_length().unwrap_or(0);
+        if total_bytes > MAX_ZIP_TOTAL_BYTES {
+            return Err("Update archive exceeds maximum allowed safety size (256 MiB)".to_string());
+        }
+        let update_dir = std::env::temp_dir().join("CampfireLauncherUpdate");
+        let _ = fs::remove_dir_all(&update_dir);
+        fs::create_dir_all(&update_dir)
+            .map_err(|e| format!("Failed to create temp update directory: {e}"))?;
+
+        let target_file = update_dir.join(&safe_name);
+
+        let mut file = fs::File::create(&target_file)
+            .map_err(|e| format!("Failed to create update file: {e}"))?;
+
+        let mut stream = resp.bytes_stream();
+        let mut downloaded: u64 = 0;
+        let mut last_emitted: u64 = 0;
+        let mut hasher = Sha256::new();
+
+        emit_update_progress(&app, "Downloading update...", 0, total_bytes);
+
+        while let Some(chunk) = stream.next().await {
+            let bytes = chunk.map_err(|e| format!("Download interrupted: {e}"))?;
+            downloaded += bytes.len() as u64;
+            if downloaded > MAX_ZIP_TOTAL_BYTES {
+                drop(file);
+                let _ = fs::remove_file(&target_file);
+                return Err("Update file exceeded safety size limit".to_string());
+            }
+            file.write_all(&bytes)
+                .map_err(|e| format!("Disk write error: {e}"))?;
+            hasher.update(&bytes);
+
+            if downloaded - last_emitted >= 65_536 || (total_bytes > 0 && downloaded >= total_bytes) {
+                last_emitted = downloaded;
+                emit_update_progress(&app, "Downloading update...", downloaded, total_bytes);
+            }
+        }
+        file.flush().map_err(|e| e.to_string())?;
+        drop(file);
+
+        let final_total = downloaded.max(total_bytes);
+        let actual_sha256 = hex::encode(hasher.finalize());
+        if let Some(cs_url) = checksums_url.as_deref().filter(|s| !s.trim().is_empty()) {
+            emit_update_progress(&app, "Verifying SHA-256 signature...", final_total, final_total);
+            let expected = match fetch_expected_sha256(&http, cs_url, &safe_name).await {
+                Ok(h) => h,
+                Err(e) => {
+                    let _ = fs::remove_file(&target_file);
+                    return Err(e);
+                }
+            };
+            if !actual_sha256.eq_ignore_ascii_case(expected.trim()) {
+                let _ = fs::remove_file(&target_file);
+                return Err(format!(
+                    "Security block: SHA-256 integrity mismatch (expected {expected}, got {actual_sha256})"
+                ));
+            }
+        }
+
+        emit_update_progress(&app, "Preparing secure install...", final_total, final_total);
+
         apply_windows_update(&update_dir, &target_file)?;
         emit_update_progress(&app, "Restarting launcher...", final_total, final_total);
-        // Give the frontend a brief moment to render the final state, then exit
         let app_for_exit = app.clone();
         tokio::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_millis(350)).await;
             app_for_exit.exit(0);
         });
         Ok(())
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (&update_dir, &target_file);
-        Err("Автоматическая установка поддерживается только на Windows".to_string())
     }
 }
 
@@ -357,6 +384,11 @@ fn apply_windows_update(update_dir: &Path, downloaded_file: &Path) -> Result<(),
 
     let current_exe =
         std::env::current_exe().map_err(|e| format!("Failed to resolve current exe: {e}"))?;
+    let current_exe_name = current_exe
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("campfire-launcher.exe")
+        .to_ascii_lowercase();
     let current_pid = std::process::id();
     let lower_name = downloaded_file
         .file_name()
@@ -370,7 +402,7 @@ fn apply_windows_update(update_dir: &Path, downloaded_file: &Path) -> Result<(),
         let installer_ps = ps_single_quote(&downloaded_file.to_string_lossy());
         format!(
             "$ErrorActionPreference = 'SilentlyContinue'; \
-             while (Get-Process -Id {current_pid} -ErrorAction SilentlyContinue) {{ Start-Sleep -Milliseconds 300 }}; \
+             for ($w = 0; $w -lt 100 -and (Get-Process -Id {current_pid} -ErrorAction SilentlyContinue); $w++) {{ Start-Sleep -Milliseconds 300 }}; \
              Start-Process -FilePath {installer_ps} -ArgumentList '/S' -Wait; \
              if (Test-Path -LiteralPath {target_exe_ps}) {{ Start-Process -FilePath {target_exe_ps} }}; \
              Remove-Item -LiteralPath {installer_ps} -Force"
@@ -379,7 +411,8 @@ fn apply_windows_update(update_dir: &Path, downloaded_file: &Path) -> Result<(),
         let extract_dir = update_dir.join("extracted");
         extract_zip(downloaded_file, &extract_dir)?;
 
-        let new_exe = find_file_recursive(&extract_dir, ".exe")
+        let new_exe = find_file_recursive(&extract_dir, &current_exe_name)
+            .or_else(|| find_file_recursive(&extract_dir, ".exe"))
             .ok_or_else(|| "Update archive does not contain an .exe binary".to_string())?;
         let new_dll = find_file_recursive(&extract_dir, "webview2loader.dll");
 
@@ -395,7 +428,7 @@ fn apply_windows_update(update_dir: &Path, downloaded_file: &Path) -> Result<(),
 
         format!(
             "$ErrorActionPreference = 'SilentlyContinue'; \
-             while (Get-Process -Id {current_pid} -ErrorAction SilentlyContinue) {{ Start-Sleep -Milliseconds 300 }}; \
+             for ($w = 0; $w -lt 100 -and (Get-Process -Id {current_pid} -ErrorAction SilentlyContinue); $w++) {{ Start-Sleep -Milliseconds 300 }}; \
              for ($i = 0; $i -lt 15; $i++) {{ \
                  try {{ Copy-Item -LiteralPath {new_exe_ps} -Destination {target_exe_ps} -Force -ErrorAction Stop; break }} \
                  catch {{ Start-Sleep -Milliseconds 300 }} \
