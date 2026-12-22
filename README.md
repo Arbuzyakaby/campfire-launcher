@@ -9,7 +9,7 @@
 
 # 🔥 Campfire Launcher
 
-**Blazing-fast, security-hardened, cozy Minecraft launcher built with Rust + Tauri 2, featuring smart Java auto-selection and native Modrinth integration**
+**Lightweight, fast, security-hardened Minecraft launcher built with Rust + Tauri 2 — with smart Java routing, native Modrinth content management, and built-in worlds & backups**
 
 <p>
   <a href="README.md"><strong>🇺🇸 English</strong></a>
@@ -24,8 +24,10 @@
   <a href="https://github.com/Arbuzyakaby/campfire-launcher/releases">
     <img src="https://img.shields.io/github/downloads/Arbuzyakaby/campfire-launcher/total?style=for-the-badge&color=ea580c&label=Downloads&logo=rocket&logoColor=white" alt="Total Downloads" />
   </a>
-  <img src="https://img.shields.io/badge/Security_Shield-100%2F100-16a34a?style=for-the-badge&logo=shield&logoColor=white" alt="Security Shield 100/100" />
-  <img src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078D4?style=for-the-badge&logo=windows11&logoColor=white" alt="Windows 10/11" />
+  <a href="https://github.com/Arbuzyakaby/campfire-launcher/stargazers">
+    <img src="https://img.shields.io/github/stars/Arbuzyakaby/campfire-launcher?style=for-the-badge&color=f59e0b&label=Stars" alt="GitHub Stars" />
+  </a>
+  <img src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078D4?style=for-the-badge&logo=windows11&logoColor=white" alt="Windows 10/11 x64" />
 </p>
 
 <p>
@@ -33,18 +35,18 @@
   <img src="https://img.shields.io/badge/Rust-DEA584?style=flat-square&logo=rust&logoColor=black" alt="Rust" />
   <img src="https://img.shields.io/badge/React_19-61DAFB?style=flat-square&logo=react&logoColor=black" alt="React 19" />
   <img src="https://img.shields.io/badge/TypeScript_5-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript 5" />
-  <img src="https://img.shields.io/badge/HTTP%2F2-646CFF?style=flat-square&logo=cloudflare&logoColor=white" alt="HTTP/2" />
-  <img src="https://img.shields.io/badge/Modrinth_API_v2-1BD96A?style=flat-square&logo=modrinth&logoColor=black" alt="Modrinth" />
+  <img src="https://img.shields.io/badge/Vite_6-646CFF?style=flat-square&logo=vite&logoColor=white" alt="Vite 6" />
+  <img src="https://img.shields.io/badge/Modrinth_API_v2-1BD96A?style=flat-square&logo=modrinth&logoColor=black" alt="Modrinth API v2" />
 </p>
 
 <h4>
-  <a href="https://github.com/Arbuzyakaby/campfire-launcher/releases/latest">⬇️ Download v1.4.0</a>
-  <span> · </span>
-  <a href="#-security-architecture-v140">🛡️ Security Shield</a>
+  <a href="https://github.com/Arbuzyakaby/campfire-launcher/releases/latest">⬇️ Download v2.0.0</a>
   <span> · </span>
   <a href="#-features">✨ Features</a>
   <span> · </span>
-  <a href="#-speed--launch-pipeline">⚡ Architecture</a>
+  <a href="#-architecture--speed">⚡ Architecture</a>
+  <span> · </span>
+  <a href="#-security">🛡️ Security</a>
   <span> · </span>
   <a href="#-build-from-source">🧑‍💻 Build</a>
   <span> · </span>
@@ -56,87 +58,22 @@
 ---
 
 > [!TIP]
-> **Already running Campfire Launcher v1.2.0 or v1.3.0?** No manual download needed — open the launcher and the built-in auto-updater will verify the **SHA-256** checksum and upgrade you to **v1.4.0** in one click.
+> **Already using an older version?** Open Campfire Launcher and let the built-in auto-updater download, verify the **SHA-256** checksum via `SHA256SUMS.txt`, and upgrade you to **v2.0.0** in one click.
 
 ---
 
 ## 📥 Download
 
-Grab your preferred edition from **[GitHub Releases](https://github.com/Arbuzyakaby/campfire-launcher/releases/latest)**:
+Grab the latest Windows build from **[GitHub Releases](https://github.com/Arbuzyakaby/campfire-launcher/releases/latest)** (built automatically via GitHub Actions on every `v*` tag):
 
-<table>
-  <thead>
-    <tr>
-      <th align="left">Edition</th>
-      <th align="left">Asset</th>
-      <th align="left">Auto-Updater</th>
-      <th align="left">Best For</th>
-    </tr>
-  </thead>
-  <tbody>
-    <tr>
-      <td><strong>📦 Windows Installer</strong></td>
-      <td><code>Campfire-Launcher-1.4.0-x64-setup.exe</code></td>
-      <td>✅ Silent NSIS + SHA-256</td>
-      <td>Daily driver with Start Menu shortcut</td>
-    </tr>
-    <tr>
-      <td><strong>🎒 Portable Archive</strong></td>
-      <td><code>Campfire-Launcher-1.4.0-portable-x64.zip</code></td>
-      <td>✅ In-place swap + SHA-256</td>
-      <td>USB drives or zero-install setups</td>
-    </tr>
-    <tr>
-      <td><strong>🔐 Checksums</strong></td>
-      <td><code>SHA256SUMS.txt</code></td>
-      <td>✅ Verified automatically</td>
-      <td>Independent cryptographic verification</td>
-    </tr>
-  </tbody>
-</table>
+| Edition | Asset | Auto-Updater | Best For |
+| :--- | :--- | :--- | :--- |
+| **📦 Windows Installer** | `Campfire-Launcher-2.0.0-x64-setup.exe` | ✅ Silent NSIS + SHA-256 | Daily driver with Start Menu shortcut |
+| **🎒 Portable Archive** | `Campfire-Launcher-2.0.0-portable-x64.zip` | ✅ In-place swap + SHA-256 | USB drives or zero-install setups |
+| **🔐 Checksums** | `SHA256SUMS.txt` | ✅ Verified automatically | Independent SHA-256 verification |
 
 > [!IMPORTANT]
-> **Requirements:** Windows 10 / 11 (x64) and at least one installed Java runtime (Eclipse Temurin, Microsoft OpenJDK, Azul Zulu, Amazon Corretto, Oracle, JetBrains JDK, Scoop, or official Minecraft Launcher runtimes).
-
----
-
-## 🛡️ Security Architecture (v1.4.0)
-
-**Campfire Launcher v1.4.0 — Security Update** introduces defense-in-depth across every single boundary: network, filesystem, archives, WebView, JVM execution, and self-updates.
-
-```mermaid
-flowchart TB
-    subgraph NET["🌐 Network Boundary"]
-      N1["HTTPS-Only Enforcement"]
-      N2["17 Trusted CDN Hosts Allowlist"]
-      N3["Official GitHub Repo Update Pinning"]
-    end
-
-    subgraph CRYPTO["🔐 Cryptographic Integrity"]
-      C1["SHA-1 Verification<br/>(Mojang Client, Libs, Natives, Assets)"]
-      C2["SHA-512 Verification<br/>(Modrinth Mods + On-Demand Audit)"]
-      C3["SHA-256 Verification<br/>(Auto-Updater via SHA256SUMS.txt)"]
-    end
-
-    subgraph EXEC["🧱 Execution & Sandbox"]
-      E1["Strict Content Security Policy (CSP)"]
-      E2["JVM Flag Sanitizer<br/>(Blocks -javaagent / -XX:OnError)"]
-      E3["Java Binary Path Guard<br/>(java/javaw executable only)"]
-      E4["Zip Slip & 256 MiB Zip Bomb Limits"]
-      E5["Encoded PowerShell Updater<br/>(Zero cmd.exe shell injection)"]
-    end
-
-    NET --> CRYPTO --> EXEC
-```
-
-| Layer | Protection Mechanism |
-| :--- | :--- |
-| **Artifact Integrity** | Every Mojang client JAR, library, native classifier, asset index, and asset object is verified against its official **SHA-1** digest before disk commit. |
-| **Mod Integrity & Audit** | Every Modrinth `.jar` is verified against its **SHA-512** hash on download and can be re-audited on demand from **Settings → Security Center**. |
-| **Signed Self-Updates** | Auto-updater enforces HTTPS + official repo URL pinning, verifies `SHA256SUMS.txt`, and executes via UTF-16LE Base64 `-EncodedCommand` (immune to batch metacharacter injection). |
-| **WebView Hardening** | Strict **Content Security Policy (CSP)** restricting scripts, frames, objects, and external origins (`default-src 'self'`). |
-| **JVM & Process Safety** | Sanitizes custom JVM args (blocking `-javaagent`, `-agentlib`, `-agentpath`, `-XX:OnError`, `-XX:OnOutOfMemoryError`, `@argfiles`), validates Java executable names, and blocks protected OS directories. |
-| **Archive Safety** | Strict `enclosed_name()` Zip Slip rejection + 2,000-entry / 256 MiB anti-zip-bomb caps on native jars and update archives. |
+> **Requirements:** Windows 10 / 11 (x64) for prebuilt releases and at least one installed Java runtime (Eclipse Temurin, Microsoft OpenJDK, Azul Zulu, Amazon Corretto, BellSoft, Oracle, GraalVM, JetBrains JDK, Scoop, or official Minecraft Launcher runtimes). Linux and macOS can be built from source.
 
 ---
 
@@ -145,54 +82,88 @@ flowchart TB
 <table>
   <tr>
     <td width="50%" valign="top">
-      <h3>🌍 Automatic System Language</h3>
-      <p>Full <strong>English</strong> and <strong>Russian</strong> localization. Automatically detects your OS language on first launch (<code>System (Auto)</code>) with instant switching in Settings.</p>
+      <h3>🧩 Profiles 2.0 & Instance Studio</h3>
+      <p>Create <strong>Vanilla</strong>, <strong>Fabric</strong>, or <strong>NeoForge</strong> instances with live preview, quick templates, searchable version list, and Java compatibility badges. Edit any profile's name, color, RAM, Java path, JVM args, window resolution, fullscreen mode, and notes. Duplicate, favorite (★), track playtime, and export <code>.zip</code> backups.</p>
+    </td>
+    <td width="50%" valign="top">
+      <h3>📦 Mods & Content 2.0 (Modrinth)</h3>
+      <p>Browse and install <strong>Mods</strong>, <strong>Resource Packs</strong>, <strong>Shaders</strong>, and <strong>Data Packs</strong> directly from Modrinth API v2. Features recursive dependency resolution, batch update checking with <em>Update All</em>, curated starter presets, instant <code>.disabled</code> toggling, and 2-click delete confirmation.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>🗺️ Worlds, Backups & Screenshots</h3>
+      <p>Manage saves from the dedicated <strong>Worlds</strong> tab with world icons, sizes, and last-modified timestamps. Create and restore <code>.zip</code> world backups in one click (protected against Zip Slip and zip bombs), and browse or delete recent screenshots in the built-in gallery.</p>
     </td>
     <td width="50%" valign="top">
       <h3>☕ Smart Java Auto-Selection</h3>
-      <p>Deep parallel scanner finds every JDK/JRE on your PC and <strong>automatically picks the right Java</strong> (8 / 17 / 21 / 25) when switching between Minecraft versions.</p>
+      <p>Deep parallel scanner discovers JDK/JRE installations on Windows, Linux, and macOS (<code>Contents/Home</code>) and automatically picks the right runtime for every Minecraft version — no more crashes switching between <code>1.16.5</code>, <code>1.20.1</code>, <code>1.21.x</code>, and <code>26.1+</code>.</p>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <h3>🎨 Instance Studio</h3>
-      <p>Live preview card, one-click templates, instant version search, popular release chips, real-time Java compatibility badges, and per-instance <strong>RAM & Java</strong> overrides.</p>
+      <h3>🪄 Interactive Onboarding v2</h3>
+      <p>Fully localized (EN/RU) 5-step first-run wizard with live language switching, offline nickname validation and random cozy names, system RAM detection, full Java list with compatibility badges & Temurin download link, first-instance setup, and optional Performance Starter Pack.</p>
     </td>
     <td width="50%" valign="top">
-      <h3>⚡ Rust + HTTP/2 Speed</h3>
-      <p>Zero-blocking startup, stale-while-revalidate disk cache, parallel <code>tokio::join!</code> launch pipeline, multi-core asset verification, and up to <strong>64 concurrent HTTP/2 downloads</strong>.</p>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <h3>📦 Native Modrinth Catalog</h3>
-      <p>Search, sort, and install Fabric / NeoForge mods in one click with <strong>recursive dependency resolution</strong>, SHA-512 verification, toggle (<code>.jar.disabled</code>), and clean removal.</p>
-    </td>
-    <td width="50%" valign="top">
-      <h3>🔥 Cozy Dual-Theme UI</h3>
-      <p><em>Campfire Dark</em> & <em>Parchment Light</em> themes, readable instance folders in <code>instances/</code>, clean linear launch progress bar, live filtered console, and animated onboarding wizard.</p>
+      <h3>🖥️ Smart Console & Dual Themes</h3>
+      <p>Live batched JVM log viewer with search, auto-scroll toggle, log export to file, and automatic crash hint detection (<code>OutOfMemoryError</code>, wrong Java, duplicate/incompatible mods, Mixin errors). Styled with <em>Campfire Dark</em> and <em>Parchment Light</em> themes, <code>reducedMotion</code> support, and automatic EN/RU OS locale detection.</p>
     </td>
   </tr>
 </table>
 
 ---
 
-## ⚡ Speed & Launch Pipeline
+## ⚡ Architecture & Speed
 
 ```mermaid
 flowchart LR
     A["🚀 App Launch"] --> B["⚡ Instant UI<br/>(Non-Blocking)"]
     A -.-> C["🧠 Background Warmup<br/>Java + Mojang Cache"]
 
-    D["▶️ Click Play"] --> E["☕ Smart Java Router<br/>(MC 26.1→J25, 1.20.5+→J21,<br/>1.18+→J17, ≤1.16.5→J8)"]
+    D["▶️ Click Play"] --> E["☕ Smart Java Router<br/>(26.1+→J25, 1.20.5+→J21,<br/>1.17+→J17, ≤1.16.5→J8)"]
     E --> F{"⚡ Parallel<br/>tokio::join!"}
     F --> G["client.jar"]
     F --> H["Fabric / NeoForge"]
     F --> I["assetIndex.json"]
-    G & H & I --> J["🔍 Multi-Core Asset<br/>& Library Check"]
+    G & H & I --> J["🔍 Multi-Core<br/>Integrity Check"]
     J --> K["🌐 HTTP/2 Downloader<br/>(up to 64 threads + SHA-1)"]
     K --> L["🎮 Launch JVM<br/>(Cached .natives-ok)"]
 ```
+
+- **Zero-blocking startup:** Java discovery and Mojang version manifest refresh run in background Tokio tasks while the UI renders immediately.
+- **Stale-While-Revalidate cache:** Version lists load from disk (`mc_versions.json`) and refresh quietly in the background.
+- **HTTP/2 + configurable concurrency:** Adaptive download pool supporting 4–64 concurrent transfers with automatic fallback Maven mirrors for NeoForge (`CreeperHost` → `BMCLAPI` → `Maven Central` → `maven.neoforged.net`).
+- **Cached native libraries:** Skips redundant `natives` extraction via `.natives-ok` markers and cleans stale natives cleanly.
+
+---
+
+## ☕ Java Version Routing
+
+When **Smart Java Auto-Selection** is enabled, Campfire resolves the best available 64-bit runtime based on the Minecraft version (and Mojang manifest metadata):
+
+| Minecraft Version | Recommended Java |
+| :--- | :--- |
+| `26.1+` (CalVer) | **Java 25** |
+| `1.20.5 – 1.21.x` | **Java 21** |
+| `1.17 – 1.20.4` | **Java 17** |
+| `1.16.5` and older | **Java 8** |
+
+---
+
+## 🛡️ Security
+
+Campfire Launcher applies defense-in-depth across network, filesystem, archive, WebView, JVM execution, and update boundaries (`src-tauri/src/security.rs`):
+
+| Layer | Protection |
+| :--- | :--- |
+| **Network Allowlists** | HTTPS-only enforcement with strict allowlists (**17** trusted download hosts + **4** official GitHub release/update hosts), credential-in-URL rejection, and redirect allowlist validation. |
+| **Cryptographic Verification** | **SHA-1** for Mojang client/libraries/assets, **SHA-512** for Modrinth downloads + on-demand **Security Center** mod audit, and streaming **SHA-256** verification for auto-updates via `SHA256SUMS.txt`. |
+| **Safe Auto-Updater** | Official GitHub repository URL pinning and UTF-16LE Base64 PowerShell `-EncodedCommand` execution on Windows (eliminates `cmd.exe` shell injection). |
+| **WebView Hardening** | Strict **Content Security Policy (CSP)** in `tauri.conf.json` (`default-src 'self'`, `object-src 'none'`, `frame-ancestors 'none'`) and safe Markdown rendering for release notes. |
+| **Process & JVM Safety** | Custom JVM flag sanitizer, strict `java`/`javaw` executable path validation, version ID traversal guard, and protected OS directory checks. |
+| **Archive Protection** | `enclosed_name()` **Zip Slip** rejection plus **2,000-entry** / **256 MiB** anti-zip-bomb caps on native jars, backups, and update archives. |
+| **Atomic Config & Data** | Atomic config writes with backups on corrupt JSON, standard Minecraft Offline UUID (`MD5("OfflinePlayer:" + name)`), and GC flag conflict avoidance. |
 
 ---
 
@@ -200,10 +171,12 @@ flowchart LR
 
 | Action | Shortcut |
 | :--- | :--- |
-| Close Instance Studio modal | <kbd>Esc</kbd> |
+| Switch tabs (Profiles / Mods / Worlds / Console / Settings) | <kbd>Ctrl</kbd> / <kbd>Cmd</kbd> + <kbd>1</kbd>–<kbd>5</kbd> |
+| Open Create Instance modal | <kbd>Ctrl</kbd> / <kbd>Cmd</kbd> + <kbd>N</kbd> |
+| Close active modal | <kbd>Esc</kbd> |
 | Save offline nickname in sidebar | <kbd>Enter</kbd> |
-| Fine-tune RAM on rotary dial | Mouse wheel or vertical drag |
-| Safe instance deletion | Double-click trash button (3s confirmation window) |
+| Adjust RAM on rotary dial | Mouse wheel or vertical drag |
+| Safe delete (instance / mod) | Double-click delete button (confirmation window) |
 
 ---
 
@@ -214,30 +187,38 @@ flowchart LR
 
 ```text
 campfire-launcher/
-├── src/                          # Frontend (React 19 + TypeScript + Vite 6)
-│   ├── i18n.ts                   # Auto system-locale detection + EN/RU dictionaries
-│   ├── api.ts                    # Typed Tauri IPC bridge
-│   ├── types.ts                  # Shared TypeScript models
-│   ├── styles.css                # Campfire Dark & Parchment Light themes
+├── .github/workflows/
+│   └── release.yml                # Automated Windows build (NSIS + Portable + SHA256SUMS)
+├── src/                           # Frontend (React 19 + TypeScript 5 + Vite 6)
+│   ├── api.ts                     # Typed Tauri IPC bridge
+│   ├── App.tsx                    # Main shell, navigation, shortcuts & state
+│   ├── i18n.ts                    # Auto locale detection + full EN/RU dictionaries
+│   ├── styles.css                 # Campfire Dark & Parchment Light themes
+│   ├── types.ts                   # Shared TypeScript interfaces
 │   └── components/
-│       ├── ProfilesView.tsx      # Instance hub & trending Modrinth mods
-│       ├── CreateProfileModal.tsx# Instance Studio with live preview & Java badges
-│       ├── ModsView.tsx          # Modrinth catalog & .jar manager
-│       ├── SettingsView.tsx      # Security Center, Language, RAM, Java, Updates
-│       ├── LaunchPanel.tsx       # Clean linear launch progress bar & pipeline steps
-│       ├── OnboardingWizard.tsx  # Animated first-run setup wizard
-│       ├── ConsoleView.tsx       # Batched live JVM log stream
-│       └── UpdateBanner.tsx      # Verified auto-updater banner
-└── src-tauri/                    # Backend (Rust + Tauri 2 + Tokio)
+│       ├── ProfilesView.tsx       # Profiles 2.0 hub & trending content
+│       ├── CreateProfileModal.tsx # Instance Studio with live preview & Java badges
+│       ├── EditProfileModal.tsx   # Per-instance settings (RAM, Java, JVM, resolution, notes)
+│       ├── ModsView.tsx           # Modrinth catalog (Mods / Packs / Shaders / Data Packs)
+│       ├── WorldsView.tsx         # Saves list, .zip backup/restore & screenshot gallery
+│       ├── ConsoleView.tsx        # Smart console with search, export & crash hints
+│       ├── SettingsView.tsx       # Security Center, Language, RAM, Java & Updates
+│       ├── OnboardingWizard.tsx   # 5-step interactive EN/RU setup wizard
+│       ├── LaunchPanel.tsx        # Linear launch progress bar & pipeline status
+│       ├── UpdateBanner.tsx       # Verified GitHub Releases updater banner
+│       └── Controls.tsx           # Shared UI controls (RAM dial, etc.)
+└── src-tauri/                     # Backend (Rust + Tauri 2 + Tokio)
+    ├── tauri.conf.json            # Tauri window, bundle & strict CSP config
     └── src/
-        ├── security.rs           # SHA-1/256/512, HTTPS allowlist, JVM sanitizer, Zip guards
-        ├── lib.rs                # AppState, caches, background warmup, IPC handlers
-        ├── java.rs               # Deep JDK/JRE scanner & MC version compatibility router
-        ├── minecraft.rs          # Parallel HTTP/2 downloader, Fabric/NeoForge & JVM launcher
-        ├── modrinth.rs           # Modrinth API v2, SHA-512 verification & mod auditor
-        ├── updater.rs            # GitHub Releases updater with SHA-256 & EncodedCommand
-        ├── config.rs             # Atomic config persistence & readable folder migration
-        └── models.rs             # Serde data models
+        ├── lib.rs                 # AppState, caches, background warmup & IPC commands
+        ├── security.rs            # SHA-1/256/512, URL allowlists, JVM sanitizer, Zip guards
+        ├── java.rs                # Cross-platform JDK/JRE scanner & MC version router
+        ├── minecraft.rs           # Parallel HTTP/2 downloader, Fabric/NeoForge & JVM launch
+        ├── modrinth.rs            # Modrinth API v2, dependencies, batch updates & audit
+        ├── extras.rs              # Worlds, backups, screenshots, content files & exports
+        ├── updater.rs             # GitHub Releases updater (SHA-256 + EncodedCommand)
+        ├── config.rs              # Atomic config persistence & readable instance folders
+        └── models.rs              # Serde data models
 ```
 
 </details>
@@ -246,25 +227,28 @@ campfire-launcher/
 <summary><strong>🛠️ Prerequisites & Commands</strong></summary>
 
 ### Prerequisites
-- [Node.js](https://nodejs.org/) **20+**
+- [Node.js](https://nodejs.org/) **20+** (CI builds with Node.js 22)
 - [Rust](https://rustup.rs/) (**stable**)
-- [Tauri v2 Windows prerequisites](https://v2.tauri.app/start/prerequisites/) (WebView2 + MSVC Build Tools)
+- [Tauri v2 Prerequisites](https://v2.tauri.app/start/prerequisites/) (WebView2 + MSVC Build Tools on Windows; WebKitGTK + dev libraries on Linux; Xcode CLT on macOS)
 
 ### Commands
 
 ```bash
-# Clone repository
+# 1. Clone the repository
 git clone https://github.com/Arbuzyakaby/campfire-launcher.git
 cd campfire-launcher
 
-# Install frontend dependencies
-npm install
+# 2. Install frontend dependencies
+npm ci
 
-# Run in development mode with Hot Reload
+# 3. Run in development mode (Hot Reload)
 npm run tauri dev
 
-# Build optimized release binary & installers (NSIS + MSI)
+# 4. Build optimized release installers
 npm run tauri build
+
+# Windows NSIS only (same as CI)
+npx tauri build --bundles nsis
 ```
 
 </details>
@@ -272,76 +256,65 @@ npm run tauri build
 <details>
 <summary><strong>❓ Frequently Asked Questions</strong></summary>
 
-- **Where are instances and worlds stored?**  
-  By default in `%APPDATA%\CampfireLauncher\instances\<Instance Name>`. Click **Instance Folder** in the top bar or customize the path in Settings.
+- **Where are instances, worlds, backups, and exports stored?**  
+  By default in `%APPDATA%\CampfireLauncher\instances\<Instance Name>` on Windows (customizable in **Settings**). Logs and exported `.zip` packs live under `logs/` and `exports/` in the data directory.
 - **How does language detection work?**  
-  By default, **Language** is set to `System (Auto)` which reads your OS locale (`navigator.language`). Russian/CIS locales load Russian; all other locales load English. You can override it anytime in **Settings → Interface Language**.
-- **Why does NeoForge download reliably even on restricted networks?**  
-  Campfire uses an automatic HTTPS mirror chain: `CreeperHost Maven` → `BMCLAPI` → `Maven Central` → `maven.neoforged.net`.
+  `System (Auto)` reads your OS locale (`navigator.language`). Russian/CIS locales select Russian; all other locales select English. You can override it anytime in **Settings** or inside the onboarding wizard.
+- **Why does NeoForge install reliably on restricted networks?**  
+  Campfire uses an HTTPS Maven fallback chain: `CreeperHost` → `BMCLAPI` → `Maven Central` → `maven.neoforged.net`.
+- **How are GitHub Releases built?**  
+  Pushing a `v*` tag (or manually triggering `workflow_dispatch`) runs `.github/workflows/release.yml` on `windows-latest`, producing the NSIS installer, portable `.zip`, and `SHA256SUMS.txt`.
 
 </details>
-
----
-
-## 🗺️ Roadmap
-
-- [x] Vanilla, Fabric, and NeoForge support with Maven fallback mirrors
-- [x] Native Modrinth catalog with automatic dependency resolution
-- [x] Built-in GitHub Releases auto-updater (NSIS + Portable)
-- [x] Smart Java detection & automatic version switching (**v1.3.0**)
-- [x] Instance Studio & parallel HTTP/2 launch pipeline (**v1.3.0**)
-- [x] Security Shield (SHA-1/512/256, CSP, JVM sanitizer, Mod Audit) + English i18n (**v1.4.0**)
-- [ ] One-click automatic Java download via Adoptium API
-- [ ] `.mrpack` (Modrinth Modpack) import & export
-- [ ] Resource Packs & Shaders browser
 
 ---
 
 ## 📋 Changelog
 
 <details open>
-<summary><strong>🔥 v2.0.0 — Global Update: Bugfixes, Onboarding v2, Worlds & Mods 2.0</strong></summary>
+<summary><strong>🔥 v2.0.0 — Global Update: Profiles 2.0, Mods 2.0, Worlds & Onboarding v2</strong></summary>
 
-- **Bugfixes & Security Hardening:** standard Minecraft Offline UUID (`MD5("OfflinePlayer:" + name)`), safe atomic config replacement with corrupt-file backups, streaming SHA-256 verification in the updater, stale JAR cleanup on mod updates, redirect URL allowlist enforcement, cross-platform Java detection (Windows / Linux / macOS `Contents/Home`), `natives` cleanup, GC flag conflict avoidance, fixed console auto-scroll past 1,500 lines, and fixed cross-profile mod install race conditions.
-- **Interactive Onboarding v2:** fully localized (EN/RU) 5-step setup wizard with live language switcher, nickname validation + random cozy names, system RAM detection, full Java list with compatibility badges & Temurin download link, first-instance picker (Fabric / NeoForge / Vanilla), and optional Performance Starter Pack.
-- **New Features:**
-  - **Profiles 2.0:** instance editor (name, color, RAM, Java, JVM args, resolution, notes), duplicate, favorites (★), playtime tracking, and `.zip` backup export.
-  - **Mods & Content 2.0:** Modrinth browser switcher (*Mods / Resource Packs / Shaders / Data Packs*), batch mod update checker + *Update All*, curated presets (*Performance / Cozy Visuals / QoL*), and 2-click delete confirmation.
-  - **Worlds, Backups & Screenshots:** new **Worlds** tab with saves list, 1-click `.zip` backup/restore, and screenshot gallery.
-  - **Smart Console:** search, auto-scroll toggle, save logs to file, and automatic crash hint detection (`OutOfMemoryError`, wrong Java, missing dependency, duplicates, Mixin).
-  - **UX Polish:** safe Markdown release notes rendering, keyboard shortcuts (`Ctrl/Cmd+1..5`, `Ctrl/Cmd+N`), and `reducedMotion` support.
+- **Profiles 2.0:** full instance editor (name, color, RAM, Java, JVM args, resolution, fullscreen, notes), duplicate, favorites (★), playtime tracking, and `.zip` export.
+- **Mods & Content 2.0:** Modrinth browser switcher (*Mods / Resource Packs / Shaders / Data Packs*), batch update checker with *Update All*, curated starter presets, and 2-click delete confirmation.
+- **Worlds, Backups & Screenshots:** dedicated **Worlds** tab with saves list, 1-click `.zip` backup/restore, and screenshot gallery.
+- **Onboarding v2:** localized 5-step EN/RU wizard with nickname validation, RAM detection, Java check + Temurin link, starter instance picker, and optional Performance Starter Pack.
+- **Smart Console & UX:** search, auto-scroll toggle, log export, crash hint detection (`OutOfMemoryError`, wrong Java, duplicates, Mixin), safe Markdown release notes, `Ctrl/Cmd+1..5` / `Ctrl/Cmd+N` shortcuts, and `reducedMotion` support.
+- **Bugfixes & Security Hardening:** standard Offline UUID, atomic config writes with corrupt backups, streaming SHA-256 updater check, stale JAR cleanup on update, redirect URL allowlist enforcement, cross-platform Java detection (Windows / Linux / macOS), GC flag conflict avoidance, and console/mod-install race fixes.
 
 </details>
 
 <details>
-<summary><strong>🛡️ v1.4.0 — Security Update & English Localization</strong></summary>
+<summary><strong>🧩 v1.5.0 — NeoForge Fixes & Complete EN/RU Localization</strong></summary>
 
-- **Security Shield (100/100):** SHA-1 verification for all Mojang downloads, SHA-512 verification & on-demand integrity audit for Modrinth mods, SHA-256 verification (`SHA256SUMS.txt`) + injection-proof PowerShell `-EncodedCommand` for auto-updates, strict WebView CSP, HTTPS + 17-host allowlist, JVM flag sanitizer, Java binary path validation, and Zip Slip / Zip Bomb protection.
-- **English Localization & Auto-Detect:** Full English and Russian UI with automatic OS language detection (`System (Auto)`) and instant switcher in Settings.
-- **Security Center UI:** Dedicated Security Shield card in Settings with live protection status, strict hash verification toggle, and one-click modpack SHA-512 auditor.
+- Fixed NeoForge launch & installer issues, resolved v1.4 security/updater edge cases, and completed English & Russian UI translations.
 
 </details>
 
 <details>
-<summary><strong>📏 v1.3.1 — Clean Linear Launch Progress</strong></summary>
+<summary><strong>🛡️ v1.4.0 — Security Update & English i18n</strong></summary>
 
-- Removed the redundant circular progress ring from the launch bar, leaving a crisp linear progress bar with percentage and file counter.
-
-</details>
-
-<details>
-<summary><strong>🔥 v1.3.0 — Smart Java, Instance Studio & Radical Speedup</strong></summary>
-
-- Deep Java discovery (Adoptium, Microsoft, Zulu, Corretto, Oracle, GraalVM, Scoop, JetBrains, Minecraft Runtime) + automatic Java version switching per Minecraft version.
-- Redesigned Instance Studio modal with live preview, quick templates, searchable version picker, and per-instance RAM/Java overrides.
-- Non-blocking startup, disk version cache, parallel `tokio::join!` launch pipeline, multi-core asset verification, cached `natives`, and HTTP/2 up to 64 threads.
+- Added SHA-1/SHA-256/SHA-512 verification, strict CSP, HTTPS host allowlists, JVM flag sanitizer, Zip Slip / Zip Bomb guards, Security Center mod audit, and English localization.
 
 </details>
 
 <details>
-<summary><strong>🔄 v1.2.0 — Auto-Updater, Readable Folders & Onboarding</strong></summary>
+<summary><strong>📏 v1.3.1 — Clean Linear Progress Bar</strong></summary>
 
-- Built-in GitHub Releases auto-updater (NSIS + Portable), human-readable `instances/` folder names, animated setup wizard, and dark theme contrast fixes.
+- Replaced the circular progress ring with a clean linear progress bar showing percentage and file counts.
+
+</details>
+
+<details>
+<summary><strong>⚡ v1.3.0 — Smart Java, Instance Studio & Parallel Speedup</strong></summary>
+
+- Added deep JDK/JRE discovery, automatic Java version routing, Instance Studio modal, non-blocking startup, disk cache, parallel `tokio::join!` launch pipeline, and HTTP/2 downloads.
+
+</details>
+
+<details>
+<summary><strong>🔄 v1.2.0 — Auto-Updater & Readable Folders</strong></summary>
+
+- Introduced built-in GitHub Releases auto-updater (NSIS + Portable), human-readable `instances/` folder names, and the initial onboarding wizard.
 
 </details>
 
