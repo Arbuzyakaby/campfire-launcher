@@ -60,7 +60,19 @@ jobs:
           "version=$ver" >> $env:GITHUB_OUTPUT
 
       - name: Build Tauri Windows app (NSIS)
-        run: npx tauri build --bundles nsis
+        shell: pwsh
+        run: |
+          $logFile = "tauri-build.log"
+          npx tauri build --bundles nsis 2>&1 | Tee-Object -FilePath $logFile
+          $code = $LASTEXITCODE
+          if ($code -ne 0) {
+            $tail = (Get-Content $logFile -Tail 40 -ErrorAction SilentlyContinue) -join "`n"
+            if ($tail) {
+              $escaped = $tail -replace '%', '%25' -replace "`r", '' -replace "`n", '%0A'
+              Write-Host "::error title=Tauri Build Failed::$escaped"
+            }
+            exit $code
+          }
 
       - name: Package release assets and SHA256SUMS.txt
         shell: pwsh
