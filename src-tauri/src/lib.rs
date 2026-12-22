@@ -1034,9 +1034,9 @@ pub fn run() {
             return attempt.error("Too many redirects");
         }
         if !security::is_allowed_redirect_url(attempt.url()) {
+            let blocked_url = attempt.url().to_string();
             return attempt.error(format!(
-                "Security block: redirect to untrusted URL blocked: {}",
-                attempt.url()
+                "Security block: redirect to untrusted URL blocked: {blocked_url}"
             ));
         }
         attempt.follow()
