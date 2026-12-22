@@ -1,0 +1,126 @@
+name: Release Windows
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v2.0.0)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag != '' && inputs.tag || github.ref }}
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Resolve version and tag
+        id: meta
+        shell: pwsh
+        run: |
+          $tagInput = "${{ inputs.tag }}"
+          if ($tagInput) {
+            $tag = $tagInput.Trim()
+          } elseif ("${{ github.ref_type }}" -eq "tag") {
+            $tag = "${{ github.ref_name }}".Trim()
+          } else {
+            $pkgVer = (Get-Content package.json -Raw | ConvertFrom-Json).version
+            $tag = "v$pkgVer"
+          }
+          $ver = $tag.TrimStart("v", "V")
+          Write-Host "Using tag=$tag version=$ver"
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "version=$ver" >> $env:GITHUB_OUTPUT
+
+      - name: Build Tauri Windows app (NSIS)
+        run: npx tauri build --bundles nsis
+
+      - name: Package release assets and SHA256SUMS.txt
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.meta.outputs.version }}"
+          $outDir = "release-assets"
+          New-Item -ItemType Directory -Path $outDir -Force | Out-Null
+
+          # 1. NSIS Installer
+          $nsisExe = Get-ChildItem "src-tauri/target/release/bundle/nsis" -Filter "*-setup.exe" | Select-Object -First 1
+          if (-not $nsisExe) {
+            throw "NSIS installer (*-setup.exe) not found!"
+          }
+          $setupName = "Campfire-Launcher-$ver-x64-setup.exe"
+          Copy-Item -LiteralPath $nsisExe.FullName -Destination (Join-Path $outDir $setupName) -Force
+
+          # 2. Portable ZIP
+          $portableStage = "portable-stage"
+          New-Item -ItemType Directory -Path $portableStage -Force | Out-Null
+          $appExe = "src-tauri/target/release/campfire-launcher.exe"
+          if (-not (Test-Path -LiteralPath $appExe)) {
+            throw "Release binary $appExe not found!"
+          }
+          Copy-Item -LiteralPath $appExe -Destination $portableStage -Force
+          $dll = "src-tauri/target/release/WebView2Loader.dll"
+          if (Test-Path -LiteralPath $dll) {
+            Copy-Item -LiteralPath $dll -Destination $portableStage -Force
+          }
+          $portableName = "Campfire-Launcher-$ver-portable-x64.zip"
+          Compress-Archive -Path "$portableStage/*" -DestinationPath (Join-Path $outDir $portableName) -Force
+
+          # 3. SHA256SUMS.txt (lowercase hex, standard format expected by updater.rs)
+          $lines = @()
+          foreach ($file in @($setupName, $portableName)) {
+            $hash = (Get-FileHash -LiteralPath (Join-Path $outDir $file) -Algorithm SHA256).Hash.ToLowerInvariant()
+            $lines += "$hash  $file"
+          }
+          $checksumPath = Join-Path $outDir "SHA256SUMS.txt"
+          Set-Content -LiteralPath $checksumPath -Value ($lines -join "`n") -NoNewline -Encoding UTF8
+
+          Write-Host "Prepared assets:"
+          Get-ChildItem $outDir | Format-Table Name, Length
+          Get-Content $checksumPath
+
+      - name: Create or update GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $ver = "${{ steps.meta.outputs.version }}"
+          $assets = Get-ChildItem "release-assets" | ForEach-Object { $_.FullName }
+
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "Release $tag already exists, uploading assets with --clobber..."
+            gh release upload $tag $assets --clobber
+          } else {
+            Write-Host "Creating GitHub Release $tag..."
+            gh release create $tag $assets `
+              --title "Campfire Launcher v$ver" `
+              --generate-notes
+          }
