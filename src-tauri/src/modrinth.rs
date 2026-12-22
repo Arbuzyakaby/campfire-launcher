@@ -406,6 +406,9 @@ pub async fn install_mod_with_deps(
                 return Err(format!("Failed to save {}: {e}", target_path.display()));
             }
             let _ = tokio::fs::remove_file(&bak_path).await;
+        } else if let Err(e) = tokio::fs::rename(&tmp_path, &target_path).await {
+            let _ = tokio::fs::remove_file(&tmp_path).await;
+            return Err(format!("Failed to save {}: {e}", target_path.display()));
         }
         #[cfg(not(target_os = "windows"))]
         if let Err(e) = tokio::fs::rename(&tmp_path, &target_path).await {
